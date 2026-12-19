@@ -8701,10 +8701,36 @@ namespace MouseSettingsApp
                 }
                 r.SetHz = r.FilterOn && r.Interval > 0 ? Math.Min(HzOf(r.Interval), CapOf(r.Patch)) : 0;
                 r.FileCapHz = r.DriverInstalled ? FileCap() : 0;
-                if (r.SetHz > 0 && r.FileCapHz > 0) r.SetHz = Math.Min(r.SetHz, r.FileCapHz);   // never show more than the installed driver can really do
             }
             catch { }
             return r;
+        }
+
+        // Every port the DualSense / Edge has been plugged into: instance id and driver key (null when Windows has none).
+        static List<string[]> AllInstances()
+        {
+            var list = new List<string[]>();
+            try
+            {
+                using (var usb = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
+                    foreach (var dev in usb.GetSubKeyNames())
+                    {
+                        string u = dev.ToUpperInvariant();
+                        if (!u.StartsWith("VID_054C&PID_") || u.Contains("&MI_") || !(u.Contains("PID_0CE6") || u.Contains("PID_0DF2"))) continue;
+                        using (var dk = usb.OpenSubKey(dev))
+                            foreach (var inst in dk.GetSubKeyNames())
+                            {
+                                string id = @"USB\" + dev + @"\" + inst;
+                                if (id.IndexOf('\'') >= 0) continue;
+                                string drv;
+                                using (var ik = dk.OpenSubKey(inst)) drv = ik == null ? null : ik.GetValue("Driver") as string;
+                                if (drv != null && drv.IndexOf('\'') >= 0) drv = null;
+                                list.Add(new[] { id, drv });
+                            }
+                    }
+            }
+            catch { }
+            return list;
         }
 
         // Sets the rate and restarts the controller. Returns null when done, or what went wrong.
@@ -8714,8 +8740,6 @@ namespace MouseSettingsApp
             var r = Read();
             if (!r.DriverInstalled) return "The overclock driver isn't installed.";
             if (r.InstanceId == null) return "Plug in your DualSense with the USB cable.";
-            if (r.FileCapHz > 0 && hz > r.FileCapHz) return "The driver you installed only does up to " + r.FileCapHz + " Hz. For " + hz + " Hz install the 4KHz-8KHz build of hidusbf (and the controller has to be plugged straight into the PC).";
-            if (!r.FilterOn) return "The driver isn't set on this controller yet. Open its Setup.exe, tick \"Filter On Device\" for the controller, and click Restart once.";
             if (r.DriverKey == null || r.DriverKey.IndexOf('\'') >= 0 || r.InstanceId.IndexOf('\'') >= 0) return "Couldn't find the controller's settings.";
             return null;
         }
@@ -8797,17 +8821,109 @@ namespace MouseSettingsApp
         }
 
         public static string InstallFrom(string src) { return CopyDriver(src, true); }
+
+        // PowerShell (run as admin) that puts the driver on every port the controller has used and sets the rate there.
+        // Every port is its own device to Windows, so the rate stays when it's plugged in somewhere else.
+        // The filter goes in the way Setup.exe does it (cfgmgr32).
+        static string RateScript(int hz)
+        {
+            var sb = new StringBuilder();
+            sb.Append("Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class AxCm { [DllImport(\"cfgmgr32.dll\", CharSet = CharSet.Unicode)] public static extern int CM_Locate_DevNodeW(out uint inst, string id, int flags); [DllImport(\"cfgmgr32.dll\", CharSet = CharSet.Unicode)] public static extern int CM_Set_DevNode_Registry_PropertyW(uint inst, int prop, byte[] buf, int len, int flags); }'\r\n");
+            foreach (var d in AllInstances())
+            {
+                sb.Append("try {\r\n");
+                sb.Append("  $lf = @((Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\" + d[0] + "' -ErrorAction SilentlyContinue).LowerFilters | Where-Object { $_ })\r\n");
+                sb.Append("  if ($lf -notcontains 'hidusbf') { $h = [uint32]0; if ([AxCm]::CM_Locate_DevNodeW([ref]$h, '" + d[0] + "', 1) -eq 0) { $b = [Text.Encoding]::Unicode.GetBytes((($lf + 'hidusbf') -join [char]0) + [char]0 + [char]0); [void][AxCm]::CM_Set_DevNode_Registry_PropertyW($h, 0x13, $b, $b.Length, 0) } }\r\n");
+                if (d[1] != null) sb.Append("  Set-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\" + d[1] + "' -Name bInterval -Value " + IntervalFor(hz) + " -Type DWord\r\n");
+                sb.Append("} catch { }\r\n");
+            }
+            sb.Append("New-Item -Path 'HKLM:\\" + SvcKey + "\\Parameters' -Force | Out-Null\r\n");
+            sb.Append("Set-ItemProperty -Path 'HKLM:\\" + SvcKey + "\\Parameters' -Name PatchUSBXHCI -Value " + PatchFor(hz) + " -Type DWord\r\n");
+            return sb.ToString();
+        }
+
+        // Takes the driver off every port again (used when the controller doesn't come back after setup).
+        static string UnfilterScript()
+        {
+            var sb = new StringBuilder();
+            foreach (var d in AllInstances())
+                sb.Append("try { $lf = @((Get-ItemProperty -LiteralPath 'HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\" + d[0] + "' -ErrorAction SilentlyContinue).LowerFilters | Where-Object { $_ -and $_ -ne 'hidusbf' }); $h = [uint32]0; " +
+                          "if ([AxCm]::CM_Locate_DevNodeW([ref]$h, '" + d[0] + "', 1) -eq 0) { $b = if ($lf.Count) { [Text.Encoding]::Unicode.GetBytes(($lf -join [char]0) + [char]0 + [char]0) } else { $null }; [void][AxCm]::CM_Set_DevNode_Registry_PropertyW($h, 0x13, $b, $(if ($b) { $b.Length } else { 0 }), 0) } } catch { }\r\n");
+            return sb.ToString();
+        }
+
+        // The whole setup in one Windows OK, for people who never ran the driver's Setup.exe: checks the driver is signed by
+        // Microsoft, makes a restore point (and a backup of a driver already there), installs it as a Windows service when it
+        // isn't one yet, puts it on the controller and sets the rate. If the controller doesn't come back working, the driver
+        // comes off it again. Returns null when done.
+        public static string SetUp(string src, int hz)
+        {
+            string dst = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\hidusbf.sys");
+            string res = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "axiontune-driver-result.txt");
+            var r = Read();
+            string inst = r.InstanceId != null && r.InstanceId.IndexOf('\'') < 0 ? r.InstanceId : null;
+            string s =
+                "$ErrorActionPreference='Stop'; $res='" + res.Replace("'", "''") + "'\r\n" +
+                "try {\r\n" +
+                "  $src='" + src.Replace("'", "''") + "'; $dst='" + dst.Replace("'", "''") + "'; $bak='" + BackupFile.Replace("'", "''") + "'\r\n" +
+                "  $sig = Get-AuthenticodeSignature -LiteralPath $src\r\n" +
+                "  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Microsoft Windows Hardware Compatibility Publisher*') { throw 'That driver file is not signed by Microsoft, so Axiontune will not install it.' }\r\n" +
+                "  try { Checkpoint-Computer -Description 'Axiontune before polling driver' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop } catch { }\r\n" +
+                "  if (Test-Path -LiteralPath $dst) {\r\n" +
+                "    New-Item -ItemType Directory -Force -Path (Split-Path $bak) | Out-Null\r\n" +
+                "    if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak -Force }\r\n" +
+                "    if ((Get-FileHash -LiteralPath $src).Hash -ne (Get-FileHash -LiteralPath $dst).Hash) {\r\n" +
+                "      & sc.exe stop hidusbf | Out-Null; Start-Sleep -Seconds 2\r\n" +
+                "      try { Copy-Item -LiteralPath $src -Destination $dst -Force } catch { throw 'Windows is still using the current driver. Restart the PC once, then press the button again.' } }\r\n" +
+                "  } else { Copy-Item -LiteralPath $src -Destination $dst -Force }\r\n" +
+                "  if (-not (Get-Item -LiteralPath 'HKLM:\\" + SvcKey + "' -ErrorAction SilentlyContinue)) {\r\n" +
+                "    & sc.exe create hidusbf type= kernel start= demand error= normal binPath= 'System32\\drivers\\hidusbf.sys' DisplayName= 'hidusbf' | Out-Null\r\n" +
+                "    if (-not (Get-Item -LiteralPath 'HKLM:\\" + SvcKey + "' -ErrorAction SilentlyContinue)) { throw 'Windows would not add the driver. Nothing else was changed.' } }\r\n" +
+                RateScript(hz) +
+                (inst == null ? "" :
+                "  & pnputil.exe /restart-device '" + inst + "' | Out-Null; Start-Sleep -Seconds 3\r\n" +
+                "  $st = (Get-PnpDevice -InstanceId '" + inst + "' -ErrorAction SilentlyContinue).Status\r\n" +
+                "  if ($st -ne 'OK') {\r\n" + UnfilterScript() +
+                "    & pnputil.exe /restart-device '" + inst + "' | Out-Null\r\n" +
+                "    throw 'The controller did not start with the faster driver, so Axiontune took it off again. Your controller works like before.' }\r\n") +
+                "  Set-Content -LiteralPath $res -Value 'OK'\r\n" +
+                "} catch { Set-Content -LiteralPath $res -Value $_.Exception.Message }\r\n";
+            string err = RunAdmin(s, res, 240000);
+            if (err != null) return err;
+            var after = Read();
+            if (!after.DriverInstalled) return "Windows didn't finish installing the driver.";
+            if (after.InstanceId != null && (after.Interval != IntervalFor(hz) || !after.FilterOn)) return "The driver is installed, but the rate didn't change. Press the rate again.";
+            return null;
+        }
+
+        // A Battle Beaver hidusbf download that is still a zip: unpacks it next to itself (no admin needed).
+        public static void UnpackDownload()
+        {
+            foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + @"\Downloads", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+            {
+                try
+                {
+                    foreach (var zip in Directory.GetFiles(root, "hidusbf*.zip", SearchOption.TopDirectoryOnly))
+                    {
+                        string to = System.IO.Path.Combine(root, System.IO.Path.GetFileNameWithoutExtension(zip));
+                        if (Directory.Exists(to) || zip.IndexOf('\'') >= 0) continue;
+                        var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" + to + "'\"");
+                        psi.UseShellExecute = false; psi.CreateNoWindow = true;
+                        using (var p = Process.Start(psi)) p.WaitForExit(120000);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        public const string DownloadPage = "https://battlebeavercustoms.com/pages/overclocking";
         public static string RestoreBackup() { return HasBackup ? CopyDriver(BackupFile, false) : "There is no backup to restore."; }
         public static string Apply(int hz)
         {
             string stop = Check(hz);
             if (stop != null) return stop;
             var r = Read();
-            string script =
-                "$ErrorActionPreference = 'Stop'\r\n" +
-                "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\" + r.DriverKey + "' -Name bInterval -Value " + IntervalFor(hz) + " -Type DWord\r\n" +
-                "New-Item -Path 'HKLM:\\" + SvcKey + "\\Parameters' -Force | Out-Null\r\n" +
-                "Set-ItemProperty -Path 'HKLM:\\" + SvcKey + "\\Parameters' -Name PatchUSBXHCI -Value " + PatchFor(hz) + " -Type DWord\r\n" +
+            string script = "$ErrorActionPreference = 'Stop'\r\n" + RateScript(hz) +
                 "& pnputil.exe /restart-device '" + r.InstanceId + "' | Out-Null\r\n" +
                 "exit 0\r\n";
             string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
@@ -8830,7 +8946,7 @@ namespace MouseSettingsApp
             catch (System.ComponentModel.Win32Exception) { return "Cancelled. Windows needs your OK to change the polling rate."; }
             // Check the setting really changed (conhost doesn't always pass PowerShell's exit code on).
             var after = Read();
-            if (after.Interval != IntervalFor(hz) || after.Patch != PatchFor(hz)) return "Windows didn't accept the change. Try again.";
+            if (after.Interval != IntervalFor(hz) || after.Patch != PatchFor(hz) || !after.FilterOn) return "Windows didn't accept the change. Try again.";
             return null;
         }
     }
@@ -17093,12 +17209,12 @@ namespace MouseSettingsApp
             ocSetup.Enabled = !ocBusy; ocUndo.Enabled = !ocBusy && PsOverclock.HasBackup;
             var r = PsOverclock.Read();
             ocSetHz = r.SetHz;
-            bool ready = r.DriverInstalled && r.FilterOn && r.InstanceId != null;
+            bool ready = r.DriverInstalled && r.InstanceId != null;
             for (int i = 0; i < ocBtns.Length; i++)
             {
                 bool on = ready && PsOverclock.Rates[i] == (r.SetHz > 0 ? r.SetHz : 1000);
                 ocBtns[i].Enabled = !ocBusy;
-                bool tooFast = r.FileCapHz > 0 && PsOverclock.Rates[i] > r.FileCapHz;
+                const bool tooFast = false;   // the driver file's label doesn't limit the rate: PatchUSBXHCI does (8K measured with the "1KHz" build)
                 int rh = PsOverclock.Rates[i];
                 ocBtns[i].Text = (rh == 1000 ? "1K Hz (Sony)" : (rh / 1000) + "K Hz") + (tooFast ? " *" : "");
                 ocBtns[i].BackColor = on ? Ui.Accent : Ui.ButtonBg;
@@ -17106,14 +17222,13 @@ namespace MouseSettingsApp
                 ocBtns[i].FlatAppearance.BorderColor = on ? Ui.Accent : Ui.ButtonBorder;
             }
             ocNow.Text = ready ? "Set: " + (r.SetHz > 0 ? r.SetHz : 1000) + " Hz" : "";
-            if (!r.DriverInstalled)
-                ocInfo.Text = "Higher rates need the hidusbf overclock driver (signed by Battle Beaver). Install it with its own Setup.exe, then pick a rate here.";
+            if (ocWatch != null && ocWatch.Enabled) { }   // keeps the "download it, then Axiontune finishes" text
+            else if (!r.DriverInstalled)
+                ocInfo.Text = "Pick 2K, 4K or 8K and Axiontune sets everything up for you: it gets the free overclock driver (from Battle Beaver, signed by Microsoft), installs it and sets the rate. Windows asks for your OK once.";
             else if (r.InstanceId == null)
                 ocInfo.Text = "Plug in your DualSense with the USB cable to change its rate.";
-            else if (!r.FilterOn)
-                ocInfo.Text = "The overclock driver is installed but not set on this controller. In its Setup.exe, tick \"Filter On Device\" for the controller and click Restart once.";
             else
-                ocInfo.Text = (r.FileCapHz > 0 ? "Your installed driver supports up to " + r.FileCapHz + " Hz. A rate marked * needs a different build of the driver (Axiontune doesn't install drivers or change Windows security). " : "") + "Uses the overclock driver you installed. Windows asks for your OK, then the controller reconnects for a second. Run the test above to check it. Plug straight into the PC (no hub) for 4K and 8K.";
+                ocInfo.Text = (r.FilterOn ? "" : "Pick a rate to set the overclock driver on this controller. ") + "Works on every USB port you plug it into. Uses the overclock driver you installed. Windows asks for your OK, then the controller reconnects for a second. Run the test above to check it. Plug straight into the PC (no hub) for 4K and 8K.";
         }
 
         // Things that would interrupt a match (network restarts, a controller reconnecting) wait until the game is closed.
@@ -17125,9 +17240,70 @@ namespace MouseSettingsApp
             return true;
         }
 
+        // No overclock driver yet: a rate button sets it up. Finds Battle Beaver's download (unpacking the zip), or opens their
+        // page and finishes by itself once the download lands in Downloads; then one Windows OK installs it and sets the rate.
+        System.Windows.Forms.Timer ocWatch;
+        DateTime ocWatchUntil;
+
+        void AutoSetupPolling(int hz)
+        {
+            if (ocBusy) return;
+            if (BlockedByGame("setting up the driver makes the controller reconnect.")) return;
+            string pkg = null;
+            RunInBackground(() => { try { pkg = PsOverclock.FindPackage(); if (pkg == null) { PsOverclock.UnpackDownload(); pkg = PsOverclock.FindPackage(); } } catch { } }, () =>
+            {
+                if (pkg == null)
+                {
+                    try { Process.Start(new ProcessStartInfo(PsOverclock.DownloadPage) { UseShellExecute = true }); } catch { }
+                    ocInfo.Text = "Download the overclock driver on the Battle Beaver page that just opened (it's free). Leave it in your Downloads folder: Axiontune finishes the setup by itself as soon as it's there.";
+                    SetStatus("Waiting for the overclock driver download...");
+                    if (ocWatch == null)
+                    {
+                        ocWatch = new System.Windows.Forms.Timer { Interval = 5000 };
+                        ocWatch.Tick += delegate
+                        {
+                            if (ocBusy) return;
+                            if (DateTime.Now > ocWatchUntil) { ocWatch.Stop(); RefreshOverclock(); return; }
+                            string found = null;
+                            try { found = PsOverclock.FindPackage(); if (found == null) { PsOverclock.UnpackDownload(); found = PsOverclock.FindPackage(); } } catch { }
+                            if (found != null) { ocWatch.Stop(); AutoSetupPolling((int)ocWatch.Tag); }
+                        };
+                    }
+                    ocWatch.Tag = hz;
+                    ocWatchUntil = DateTime.Now.AddMinutes(20);
+                    ocWatch.Start();
+                    return;
+                }
+                ocBusy = true;
+                foreach (var b in ocBtns) b.Enabled = false;
+                ocInfo.Text = "Setting up the overclock driver and " + hz + " Hz... click Yes when Windows asks.";
+                string err = null;
+                string chosen = pkg;
+                RunInBackground(() => { try { err = PsOverclock.SetUp(chosen, hz); } catch (Exception ex) { err = ex.Message; } }, () =>
+                {
+                    ocBusy = false;
+                    RefreshOverclock();
+                    if (err != null) { ocInfo.Text = err; SetStatus("Polling not set up: " + err); }
+                    else
+                    {
+                        try { Store.PsRate = hz; } catch { }
+                        bool plugged = PsOverclock.Read().InstanceId != null;
+                        SetStatus(plugged ? "Overclock driver set up and " + hz + " Hz set. Run the test to check it." : "Overclock driver set up. Plug in your controller with its USB cable and pick the rate again.");
+                        CheckDevicesSoon();
+                    }
+                });
+            });
+        }
+
         void SetOverclock(int hz, bool confirmed = false)
         {
             if (ocBusy) return;
+            if (!confirmed && hz > 1000)
+            {
+                bool installed = false;
+                try { installed = PsOverclock.Read().DriverInstalled; } catch { }
+                if (!installed) { AutoSetupPolling(hz); return; }
+            }
             if (BlockedByGame("changing the polling rate makes the controller reconnect.")) return;
             if (!confirmed)
             {
@@ -28689,9 +28865,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.44";
+        public const string Version = "2.0.45";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Controller polling rate is one click again: press 1K, 2K or 4K and it switches (and is saved), with no extra confirmation box. Rates your driver can't do still say why.";
+        public const string WhatsNew = "Controller polling rate is one click: press 1K, 2K, 4K or 8K and it switches and is saved, with no extra confirmation box. The setting now applies on any USB port.";
         // Where updates come from; options.txt "updateurl" overrides it.
         public const string DefaultFeed = "https://raw.githubusercontent.com/zythe27/GearDeck/main/";
         // The app's files in the update place and the maker's folder: the Axiontune names (every copy before 1.8.81 looks
