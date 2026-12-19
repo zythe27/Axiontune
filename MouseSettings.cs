@@ -9439,7 +9439,7 @@ namespace MouseSettingsApp
     static class Backdrop
     {
         // 6 was "Your picture" (a picked file or a Wallpaper Engine wallpaper): taken out, its number stays unused.
-        public static readonly string[] Names = { "Off", "Starfield", "Galaxy", "Nebula", "Aurora", "Fireflies", null, "Retro grid", "Rain", "Waves", "Bokeh" };
+        public static readonly string[] Names = { "Off", "Starfield", null, "Nebula", "Aurora", "Fireflies", null, "Retro grid", "Rain", "Waves", "Bokeh", "Constellation" };   // 2 was Galaxy: taken out
         // Background colors: 0 follows the app color, the rest are fixed looks (Rainbow slowly cycles).
         public static readonly string[] TintNames = { "App color", "Rainbow", "Ice", "Fire", "Toxic", "Mono" };
         public static int Tint;
@@ -9466,7 +9466,7 @@ namespace MouseSettingsApp
         static double t;
         static float[] sx, sy, sz, sph, sl;            // stars: place (0-1), size, twinkle phase, depth layer
         static float[] fx, fph, fsp;                   // fireflies: column, phase, rising speed
-        static Bitmap galaxy; static int galaxyFor;
+        static float[] cx, cy, cvx, cvy;               // constellation: dots (place 0-1, drift)
         static Image pic; static MemoryStream picData;
         static int picFrames, picIndex; static int[] picDelays; static double picClock;
         static Bitmap picCover; static Size picCoverFor;
@@ -9550,7 +9550,7 @@ namespace MouseSettingsApp
             }
             // Soft layers (galaxy, nebula, moving pictures) are drawn at about half size, then stretched up with Axiontune's
             // own smooth stretch on every core (Windows' smooth stretch took 75 ms a frame; full-size drawing 80-100 ms).
-            bool softLayer = Style == 2 || Style == 3 || (Style == Picture && picFrames > 1);
+            bool softLayer = Style == 3 || (Style == Picture && picFrames > 1);
             if (softLayer)
             {
                 // moving pictures get more pixels (1600) than the soft galaxy and nebula, which look the same at 1100
@@ -9563,7 +9563,7 @@ namespace MouseSettingsApp
                     sg.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     sg.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighSpeed;
                     sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-                    if (Style == 2) GalaxyFrame(sg, ss); else if (Style == 3) Nebula(sg, ss); else PictureFrame(sg, ss, dt);
+                    if (Style == 3) Nebula(sg, ss); else PictureFrame(sg, ss, dt);
                 }
                 if (Style != 3 && Power < 1f) Fade(soft, Power);
                 Upscale(soft, Frame, Style == Picture ? Blur : 0);
@@ -9577,7 +9577,7 @@ namespace MouseSettingsApp
                 switch (Style)
                 {
                     case 1: Stars(g, size, 1f); break;
-                    case 2: Stars(g, size, .5f); break;
+                    case 11: Constellation(g, size); break;
                     case 3: Stars(g, size, .45f); break;
                     case 4: Aurora(g, size); Stars(g, size, .45f); break;
                     case 5: Fireflies(g, size); break;
@@ -9695,16 +9695,47 @@ namespace MouseSettingsApp
                 }
         }
 
-        static void GalaxyFrame(Graphics g, Size size)
+        // Constellation: slow drifting dots joined by fine lines that fade out with distance. Sharp, smooth, a few hundred draws a frame.
+        static void Constellation(Graphics g, Size size)
         {
-            var gc = Tint == 1 ? Ui.Accent : Acc; int key = gc.ToArgb();
-            if (galaxy == null || galaxyFor != key) { if (galaxy != null) galaxy.Dispose(); galaxy = Logo.GalaxyArt(640, gc); galaxyFor = key; }
-            float side = Math.Max(size.Width, size.Height) * 1.35f * (1 + .03f * (float)Math.Sin(t * .2));
-            var st = g.Save();
-            g.TranslateTransform(size.Width * .55f, size.Height * .5f);
-            g.RotateTransform((float)(t * 1.2 % 360));
-            g.DrawImage(galaxy, new Rectangle((int)(-side / 2), (int)(-side / 2), (int)side, (int)side), 0, 0, galaxy.Width, galaxy.Height, GraphicsUnit.Pixel);
-            g.Restore(st);
+            if (cx == null)
+            {
+                var r = new Random(23); int n = 70;
+                cx = new float[n]; cy = new float[n]; cvx = new float[n]; cvy = new float[n];
+                for (int i = 0; i < n; i++)
+                {
+                    cx[i] = (float)r.NextDouble(); cy[i] = (float)r.NextDouble();
+                    double ang = r.NextDouble() * 6.283, sp = .006 + r.NextDouble() * .012;
+                    cvx[i] = (float)(Math.Cos(ang) * sp); cvy[i] = (float)(Math.Sin(ang) * sp);
+                }
+            }
+            float W = size.Width, H = size.Height, link = Math.Max(110f, Math.Min(W, H) * .2f), link2 = link * link;
+            int cnt = cx.Length;
+            var px = new float[cnt]; var py = new float[cnt];
+            for (int i = 0; i < cnt; i++)
+            {
+                float x = (float)((cx[i] + t * cvx[i]) % 1.0), y = (float)((cy[i] + t * cvy[i]) % 1.0);
+                if (x < 0) x += 1; if (y < 0) y += 1;
+                px[i] = x * W; py[i] = y * H;
+            }
+            var col = Ui.Mix(Acc, Color.White, .35);
+            using (var pen = new Pen(col, 1f))
+                for (int i = 0; i < cnt; i++)
+                    for (int j = i + 1; j < cnt; j++)
+                    {
+                        float dx = px[i] - px[j], dy = py[i] - py[j], d2 = dx * dx + dy * dy;
+                        if (d2 >= link2) continue;
+                        float k = 1f - (float)Math.Sqrt(d2) / link;
+                        pen.Color = Color.FromArgb(A(k * .55f * Power), col);
+                        g.DrawLine(pen, px[i], py[i], px[j], py[j]);
+                    }
+            using (var b = new SolidBrush(col))
+                for (int i = 0; i < cnt; i++)
+                {
+                    float d = 2.2f + (i % 3) * .7f;
+                    b.Color = Color.FromArgb(A(.14f * Power), col); g.FillEllipse(b, px[i] - d * 2, py[i] - d * 2, d * 4, d * 4);
+                    b.Color = Color.FromArgb(A(.85f * Power), Ui.Mix(col, Color.White, .4)); g.FillEllipse(b, px[i] - d / 2, py[i] - d / 2, d, d);
+                }
         }
 
         static void Nebula(Graphics g, Size size)
@@ -27923,7 +27954,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.17";
+        public const string Version = "2.0.20";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Layout: the sidebar can now go on the top or bottom of the window too, as a bar (names when there is room, icons otherwise).\n\nNew backgrounds: Retro grid, Rain, Waves and Bokeh, plus a Color row (App color, Rainbow, Ice, Fire, Toxic, Mono) for every background. Picture, GIF and Wallpaper Engine backgrounds are gone. Fixed: settings could get wiped and not save; the user count counted the same PC several times; with many tabs the last ones (like More on Mouse) ran off the bar. New on Network: Watch my ping, and Optimize my PC makes a restore point first.\n\nEverything is called Axiontune now: your settings move from the old MouseSettingsApp folder to an Axiontune folder by themselves. The Game sound tab is gone.\n\nBattery levels for every device that reports one: Logitech mice and keyboards, wireless Razer and Corsair mice, GameSir, PlayStation, Switch and Xbox controllers, and Bluetooth devices like headsets. They show next to each device in the sidebar and in the tray icon's right-click menu, and you get a warning when one runs low. GameSir Buttons, rebuilt like GameSir Connect: Map to any controller button, stick direction, keyboard key, mouse button or number-pad key, up to 3 at once (like Ctrl+K), turbo in Hz, and Disabled to switch a button off, on every GameSir controller Axiontune supports (Tarantula CE, G7 Pro 8K, G7 Pro S, K2 8K, X7). Fixed: button changes didn't always save to the controller. You can now save while a game is open (the controller drops out for about a second). Stick bit depth (12 to 8 bit) is back on the Controller page.\n\nNew tabs in Input delay: Whole PC (a check-up of memory, drive space, junk files and startup apps, Clean junk files, and one Optimize my PC button), and Game sound (Axiontune's own footsteps tune for Call of Duty). Optimization has four whole-PC game settings when Axiontune runs as admin: GPU scheduling, games get the CPU first, game priority in Windows' scheduler and no network throttling. New App settings tab (in Apps) sets Discord and Wallpaper Engine for gaming. The App tab can give you a username. Fixed: Test settings on Network now really tries the hidden adapter settings. Cleaned up: pointer precision and the Sticky Keys shortcut are only on the Mouse and Keyboard tabs now, and Startup apps lives on Whole PC.\n\nMoving backgrounds are about 5 times lighter, so the window stays smooth, and the Background tab can use your Wallpaper Engine wallpapers: video wallpapers play their real video in full quality, scenes play their preview. Your own videos (.mp4) work as a background too, and Picture blur takes any picture or video from clear to blurry.\n\nGearDeck is now Axiontune, with a whole new look: a galaxy logo, every page on a raised card with Axiontune's glowing cut corner, a deeper window and sidebar, and a slanted marker on the section you're in. Buttons, tabs, switches, sliders, drop-downs, menus and tips are redone to match, with lit accent colors and the same cut corner. Your settings stay; the app, its shortcuts and its Windows tasks move to the new name by themselves (pin it to the taskbar again if you had it pinned).\n\nA new Look tab (in App) to pick Light, Dark, Galaxy or Match Windows, the app color, square or round corners, the app size (90% to 130%) and a Clean or Gamer font.\n\nNew Background tab (in App): a moving background behind the sidebar or the whole window - Starfield, Galaxy, Nebula, Aurora, Fireflies, or your own picture or GIF - with speed and strength. It pauses while a game is open and when Axiontune is minimized or in the background, so it never costs you frames.\n\nCalibrate, rebuilt: it now checks your sticks and triggers first (drift, shake, how round the edge is, how far they reach), calibrates, then checks again and shows before and after side by side with the game deadzone to use. PlayStation controllers only save into the controller after you see it came out better. Other controllers get the check and advice. Mouse: on newer Logitech mice (PRO X 2, Superlight 2) the DPI and polling rate you pick are now saved in the mouse itself, so they stay when it's switched off or used on another PC. Fixed: after the mouse was switched off, Axiontune put the polling rate back but left the DPI wrong for up to a minute. Monitor menu: an ASUS monitor's own settings now show ASUS's names (Trace Free, Crosshair, Shadow Boost, Blue light filter, ELMB and more) instead of \"Monitor-only E0\". Fixed: the HDR switch couldn't turn HDR off on displays where Windows' Automatic color management is on (Axiontune took that for HDR). It now reads and switches HDR on its own.\n\nMonitor: a new Auto switch next to Best settings keeps every display at its fastest refresh rate by itself, for example when a driver update or a game leaves it at 60 Hz (never while a game is open; picking a slower rate by hand turns it off). The sidebar now follows Axiontune when you move it to another display.\n\nMonitor tests: a Stuck pixel fixer (a fast flashing square you drag onto a stuck pixel) and a new Motion & overdrive test. Boxes glide across gray bands one step per screen refresh, so you can see smearing (turn overdrive up) or halos (turn it down), and it counts skipped frames.\n\nMonitor: the HDR box says how bright your monitor gets in HDR (from the monitor itself) and whether games look better with HDR on or off. Best settings now turns HDR off by itself on monitors too dim for it, and warns when the cable or port keeps the monitor below its top refresh rate.\n\nMonitor: a Connection box shows the cable (DisplayPort, HDMI, USB-C), the color depth and format, and which graphics chip the display is plugged into. It warns when a display is plugged into the motherboard instead of the graphics card, or when colors are squeezed (4:2:2 / 4:2:0), which makes text soft. The top line shows the monitor's variable refresh range (FreeSync / G-SYNC Compatible) and the FPS cap that keeps games inside it.\n\nNo more Windows admin prompts: Stop admin prompts on the App page moves Axiontune to Program Files (only admins can change it there) and starts it as admin through a Windows task, so changing settings doesn't ask each time. Windows asks once to set it up, and you can turn it off again.\n\nWith Smart App Control on, Axiontune no longer tries to start GearDeck.exe (Windows blocks it), so no more \"Part of this app has been blocked\" notifications.\n\nWhen Windows (Smart App Control) won't start GearDeck.exe, Axiontune now works fully inside PowerShell: no Terminal window, it opens without the long wait, and testing network settings works too.\n\nNetwork: a Lag test tab. It checks your ping at rest and while your connection is busy (bufferbloat), grades it, and says how to fix it on your router. If uploads make your ping jump, one click keeps this PC's uploads under your line speed.\n\nNetwork adapters: a cable health check (errors mean a bad cable), and Windows is kept from switching an adapter off to save power. Wi-Fi Throughput Booster now off (it holds up other traffic) and 5 GHz preferred; transmit buffers back to the driver's size so game packets don't wait behind uploads; receive coalescing off where the driver offers it; jumbo packets kept off on cable; a note when a cable adapter connects slower than it can.\n\nInput delay: your mouse, keyboard and controller each say if they're in the best USB port, one wired straight to the CPU. The labels update by themselves when you move a cable.\n\nDualSense Edge: stick curves, stick deadzones and trigger ranges for each profile on the Buttons tab, like Sony's PlayStation Accessories app. GameSir G7 Pro 8K and K2 8K: turbo, toggle, macros on all 4 back buttons, hair triggers and curves; lights on the G7 Pro 8K.\n\nMore GameSir settings for the Tarantula CE, at the bottom of the tabs they belong to: turbo, toggle and macros on Buttons; hair triggers, response curves, stick path and left stick as d-pad on Sticks; switching profiles and gyro on Settings; the controller lights on Lights.\n\nSmall fixes: the user count checks less often, and the Lights tabs read every lighting device fully.\n\nLive user count: Axiontune adds 1 to an anonymous count every few minutes (no name, id or settings), and the maker sees how many use it now, today and in all. Turn it off with Count me on the App tab.\n\nPublishing makes the Axiontune.zip download again, and says so when the update itself went out.\n\nNew Lights tabs for Mouse, Keyboard and Controller: Axiontune drives the lights itself, no Windows Dynamic Lighting or brand app. Off, Solid, Breathing, Rainbow and Wave, with brightness, speed and color. Works with Razer and Logitech G (saved in the device), GravaStar keyboards, PlayStation controllers by USB, and any device with the standard HID lighting protocol. Same on every device in one click.\n\nNew DNS tab (Network): Axiontune times real lookups for gaming sites to Cloudflare, Google, Quad9, OpenDNS and your current DNS from your PC and connection, and sets the fastest with one click (IPv6 too when your internet has it). Put back my old DNS undoes it.\n\nNew Streaming tab (in Apps): finds the best streaming settings for your PC and internet, and which streaming app you use (OBS Studio, Streamlabs, XSplit, PRISM, Meld or TikTok LIVE Studio: the open one, or the one used last). It reads your graphics card (NVIDIA, AMD or Intel encoder, AV1 or not), processor, memory and screen, tests your upload and download, and works out the encoder, resolution, frame rate and bitrate for Twitch, YouTube or Kick. It tests your internet by itself (then once a week) and sets the best ones in OBS for you, as soon as OBS is closed (your stream key and account are left alone). Undo puts your old OBS settings back.\n\nApps: the list now only shows the browsers and game launchers you have (Axiontune finds them in Windows' list of installed programs and their usual folders), and it knows more of them: the Xbox app, Minecraft Launcher, GOG GALAXY and Vivaldi. Apps: fixed Gaming, Normal use and Auto doing nothing when Axiontune had started in Gaming or Auto. Apps: Gaming now also changes your browsers' own settings (Opera GX, Chrome, Edge, Brave): hardware acceleration off so the graphics card stays with your game, no preloading pages, not running once closed, and in Opera GX the GX Control RAM (4 GB) and CPU limits on. Axiontune only changes them while the browser is closed, and Normal use puts back what it changed.\n\nNew Apps section: your browsers, game launchers and Discord, with a Normal use / Gaming / Auto switch. Gaming puts them in Windows efficiency mode so your game gets the CPU (browsers also get a lower priority; launchers keep theirs so your game isn't slowed), Normal use gives them their speed back, and Auto does it only while a game is open. Call of Duty 2025 (cod25-cod.exe) is now recognised as a game.\n\nMore GravaStar mice: DPI and polling rate now work on the GravaStar S1, S1 Pro and R1 too (by cable or their receiver), next to the Mercury M1, M2, X, X Air and X Pro.\n\nSmoother loading: pages draw all at once instead of box by box, and the Monitor menu puts fresh values into its rows instead of rebuilding them.\n\nMonitor menu: much faster. Best settings sends every value at once and checks them together, waits only until the monitor is ready after its reset (not a fixed 4 seconds), and does all your monitors at the same time. The menu shows right away (Axiontune reads it in the background when it opens) and refreshes the values while you look.\n\nMonitor: faster. Axiontune now notices display changes the moment they happen (even before you open the Monitor page), remembers each display's list of modes instead of asking Windows again every time, switches several displays in one go with Best settings, and sends brightness and other monitor-menu changes sooner.\n\nSpacing: every page sits lower under the tabs, with more room at the top, the sliders on Mouse, Keyboard and Vibration have more room between them, and the DualSense Edge button tiles have gaps and no longer cut off their text.\n\nController pictures: the PlayStation and Xbox buttons and the D-pad arrows are now drawn as even, centered shapes, with more room between all the buttons.\n\nNew Game profiles (Network): pick your games - Call of Duty (Modern Warfare 4, Warzone), Battlefield 6, VALORANT, Counter-Strike 2 and more - and Windows gives their internet traffic top priority whenever the game is open, from the moment your PC turns on. The page shows which game is open right now.\n\nSafe to keep open while you play: Axiontune never touches a game (no added input, no hooks, nothing read from a game), and while a game is open it waits with anything that would interrupt a match - network tests and changes, saving to the controller, changing the controller polling rate - and the Input delay meter stops reading the controller.\n\nNew Optimization tab (next to Input delay): the Windows settings that make games run smoother in one place - Game Mode, Game Bar recording, the controller button that opens Game Bar, optimizations and variable refresh rate for windowed games, the high performance power plan, USB selective suspend, PCI Express power saving, pointer precision, the Sticky Keys pop-ups, Windows tips, animation and transparency effects. Plus shortcuts to graphics settings and startup apps. Each shows whether it is best for games; Best for games sets them all, Undo puts back what you had.\n\nNew Input delay section: turn on \"Check input delay\" and Axiontune shows, live, how much delay your mouse, keyboard, controller and display add (from their real polling and refresh rates) and your ping and jitter to your router and the internet. Turn it off and nothing is measured. Network: new Test settings button tries every setting Axiontune tunes on the adapter you're using (interrupt moderation, flow control, buffers and more; power saving, checksum and large send offloads are tried as groups so it takes a couple of minutes), measures your router ping for each, and keeps the fastest, or Axiontune's pick when it's just as fast (one Windows OK, Stop any time, Undo puts it back). GameSir Buttons: it now says clearly which profile the controller is using (changes to another profile do nothing until you switch), and offers to put your buttons on that profile too. Tarantula CE: every button can now be changed, including C1-C4 and T1-T3. Fixes: GameSir profile buttons and the screen test cards no longer cut their text off, and Start with Windows only says \"Install first\" when Axiontune isn't installed. Updates: the safety check no longer gets blocked by Smart App Control, which made a new version look like \"you have the newest version\".\n\nNew Network section: Axiontune finds every Ethernet and Wi-Fi adapter in your PC and, with one click (Test settings), sets it for low ping using what that adapter's own driver offers (power saving off, bigger buffers and more), then tests the settings that change ping and keeps the fastest. Untick any setting you don't want changed (Axiontune remembers). Undo puts everything back, and Windows defaults sets them to what the adapter's driver starts with. No more pop-up windows: Axiontune asks in the bottom bar with a Confirm button instead. New Layout tab next to App: put the sidebar on the left or right, make it compact (icons only), hide sections you don't use, and pick which section Axiontune opens on. Fix: with a Razer mouse plugged in, the Keyboard section could show the mouse's name (like a Huntsman Mini showing as Viper V3 Pro): Axiontune now reads each device's name and tells keyboards from mice. More GravaStar gear: every GravaStar magnetic keyboard (Mercury V60, V60 Pro, V75, V75 Pro, V75 Lite and newer) gets polling rate, key response, the key travel test and lights; GravaStar Mercury M1, M2, X, X Air and X Pro mice get DPI and polling rate.\n\nGameSir G7 Pro 8K: Jitter/Smooth (GameSir's stick filtering) on the Sticks tab. Pick the left or right stick and set it from -10 (Jitter: adds tiny shakes that set off aim assist in some games) to +10 (Smooth), then Save to controller. Fixes: if something unexpected goes wrong, Axiontune keeps running and tells you instead of closing; monitors with an unusual settings list no longer leave the Monitor menu empty; Name settings no longer closes the app if the monitor turns off while it watches. Auto switch and Profiles have been removed (your settings save by themselves); Back up settings and Restore backup are now at the bottom of the App page.\n\nMonitor: a new Identify button shows a big number and the name on each screen, so you know which display is which (click one to pick it). Monitor menu: finds settings your monitor answers but leaves off its list (like black levels and sound on many monitors), tests each one once and only shows the ones that really change (some are locked in modes like FPS: switch to User mode and press Read again to test them again). Settings that move in steps (like sharpness in 10s) or jump to the nearest preset now show what the monitor picked instead of saying it was ignored. Undo best no longer switches some monitors to User color mode.\n\nMonitor menu: Name settings learns what your monitor's own settings are called (change one with the monitor's buttons and Axiontune finds it), more of the monitor's settings show up, the menu loads much more reliably, and Best settings now uses what the most-viewed monitor settings videos on YouTube recommend, on every monitor at once (brightness 30, factory contrast and colors, 6500 K, neutral sharpness and color, sharpest resolution and fastest refresh rate, with Undo), and tells you when an overclock setting in the monitor is off. For the 59 monitors TFTCentral has tested, an Expert guide button opens their best settings guide for it.\n\nNew Monitor menu tab: change the settings in your monitor's own menu from Axiontune, like picture mode, color temperature, input, black levels, color tuning and settings only your monitor has. Axiontune asks each monitor what it offers, so it works with any monitor that has DDC/CI on. Best settings picks accurate, neutral colors from what your monitor offers, plus the sharpest resolution and fastest refresh rate, with Undo. Changes are saved in the monitor so they stay after it turns off.\n\nNew Monitor page: Best settings puts every display at its sharpest resolution and fastest refresh rate in one click. You can also change resolution, refresh rate, orientation, main display and HDR (anything that could black out the screen goes back by itself unless you keep it), the monitor's own brightness, contrast, sharpness, volume and color, and full-screen tests for dead pixels, glow, banding, black and white levels, and sharpness.\n\nMake the window bigger (or maximize it) and everything inside grows with it: text, buttons, pictures and the sidebar.\n\nNew look: tabs with icons in one rounded bar, and green dots in the sidebar for what's connected.\n\nController test: the sticks leave a trail, a range test shows how round each stick's reach is, and stick health tiles show drift, noise, the deadzone to use, roundness and reach. Each drift check is saved so you can see if a stick gets worse.\n\nGameSir: a new Sticks tab. Pick a stick or trigger, then set its center deadzone, where full input is reached, and its lowest and highest output with sliders, exact numbers or quick picks, and watch the graph change. Use drift check sets the deadzone from your last drift test. Stick bit depth (12 down to 8 bit) is on the controller Settings tab.";
         // Where updates come from; options.txt "updateurl" overrides it.
@@ -28873,8 +28904,30 @@ namespace MouseSettingsApp
             try { foreach (var n in EpicGames()) names.Add(n); } catch { }
             try { foreach (var gm in GameNet.Games) if (GameNet.Installed(gm)) names.Add(gm.Name); } catch { }
             try { foreach (var n in OtherGames()) names.Add(n); } catch { }
-            // the same game from two places (e.g. "VALORANT" and "Valorant") shows once
-            return names.GroupBy(n => Regex.Replace(n.ToLowerInvariant(), "[^a-z0-9]", "")).Select(x => x.First()).ToList();
+            // the same game from two places shows once: "VALORANT" and "Valorant", "Tom Clancy's Rainbow Six® Siege" and
+            // "Rainbow Six Siege", "Overwatch" and "Overwatch 2" (Steam, the launcher and Windows' app list all name it)
+            var kept = new List<KeyValuePair<string, string>>();
+            foreach (var raw in names.Select(x => x.Trim()).OrderBy(x => GameKey(x).Length).ThenBy(x => x.Length))
+            {
+                if (NotGame.IsMatch(raw) || NotAGame.IsMatch(raw)) continue;   // launchers, Steam itself, shader caches
+                string n = raw, k = GameKey(n);
+                if (Regex.IsMatch(k, @"^(mw\d+|cod\d*|bo\d+|blackops\d*|warzone)$")) { n = "Call of Duty"; k = GameKey(n); }   // Call of Duty's own folder names
+                if (k.Length == 0) continue;
+                if (kept.Any(o => o.Value == k || (o.Value.Length >= 6 && k.Contains(o.Value)) || (k.Length >= 6 && o.Value.Contains(k)))) continue;
+                kept.Add(new KeyValuePair<string, string>(n, k));
+            }
+            return kept.Select(x => x.Key).ToList();
+        }
+
+        static readonly Regex NotAGame = new Regex(@"^steam$|shader|riot client|^riot\b|vanguard|launcher|battle\.net|^ea app$|ubisoft connect|epic games|^xbox\b|gamesave|easyanticheat|battleye|^directx|^vc_?redist|wallpaper engine", RegexOptions.IgnoreCase);
+
+        // A game's name boiled down for matching: no symbols, case, publisher prefix or edition words.
+        public static string GameKey(string name)
+        {
+            string n = Regex.Replace(name.ToLowerInvariant(), @"[\u00ae\u2122\u00a9]", "");
+            n = Regex.Replace(n, @"^(tom clancy'?s|sid meier'?s)\s+", "");
+            n = Regex.Replace(n, @"\b(enhanced|legacy|edition|remastered|definitive|standard|for windows|pc)\b", "");
+            return Regex.Replace(n, "[^a-z0-9]", "");
         }
 
         static readonly Regex NotGame = new Regex(@"redistributable|steamworks|proton|steamvr|steam linux|wallpaper engine|soundtrack|dedicated server|\bsdk\b|benchmark|\btools?\b$|unreal engine|launcher", RegexOptions.IgnoreCase);
@@ -29034,10 +29087,14 @@ namespace MouseSettingsApp
             add("Red Dead Redemption 2", Path.Combine(docs, @"Rockstar Games\Red Dead Redemption 2\Settings\system.xml"));
             add("Grand Theft Auto V", Path.Combine(docs, @"Rockstar Games\GTA V\settings.xml"));
             add("Dyson Sphere Program", Path.Combine(docs, @"Dyson Sphere Program\options.xml"));
+            // Roblox: GlobalBasicSettings_<n>.xml in its folder (the newest one is the one in use)
+            add("Roblox", newest(files(Path.Combine(local, "Roblox"), "GlobalBasicSettings_*.xml")));
+            // ROB RUN (Unity): one JSON settings file per Steam account
+            add("ROB RUN", newest(files(Path.Combine(home, @"AppData\LocalLow\Kefir\ROB RUN\settings"), "settings_*.dat")));
         }
 
         // Games that keep their settings where they can't be changed safely from outside (locked or online): set in the game.
-        public static readonly Regex MenuOnly = new Regex(@"battlefield|forza|league of legends|teamfight|roblox|rob run", RegexOptions.IgnoreCase);
+        public static readonly Regex MenuOnly = new Regex(@"battlefield|forza|league of legends|teamfight",RegexOptions.IgnoreCase);
         static IEnumerable<string> SafeDirs(string d) { try { return Directory.GetDirectories(d); } catch { return new string[0]; } }
         static string Pretty(string folder)
         {
@@ -29097,6 +29154,8 @@ namespace MouseSettingsApp
                     case 3: pats.Add(@"^(" + k + @":)([^\r\n]*?)()(?=\r?$)"); break;                                           // Minecraft: key:value
                     case 4: pats.Add(@"^(" + k + @"(?:@[^=\r\n]*?)?[ \t]*=[ \t]*)([^/\r\n]*?)([ \t]*(?://[^\r\n]*)?)(?=\r?$)"); break;   // Call of Duty
                     case 5: pats.Add(@"(<" + k + @">)([^<]*)(</" + k + @">)"); pats.Add(@"(<" + k + @"\s+value="")([^""]*)("")"); break;   // xml
+                    case 7: pats.Add(@"(""" + k + @"""\s*:\s*""?)([^"",}\]\r\n]*?)(""?)(?=\s*[,}\]])"); break;             // json: "key":value
+                    case 8: pats.Add(@"(<(?:int|bool|token|float)\s+name=""" + k + @""">)([^<]*)(</(?:int|bool|token|float)>)"); break;   // Roblox xml
                     case 6: pats.Add(@"^([ \t]*" + k + @"[ \t]+""?)([^""\r\n]*?)(""?[ \t]*)(?=\r?$)"); break;                  // Rust: key "value"
                 }
                 foreach (var pat in pats)
@@ -29211,10 +29270,25 @@ namespace MouseSettingsApp
                 kind = 3;   // Minecraft (Bedrock and Java)
                 add("gfx_vsync", "0"); add("enableVsync", "false"); add("entityShadows", "false");
             }
+            else if (f.StartsWith("globalbasicsettings_") && f.EndsWith(".xml"))
+            {
+                kind = 8;   // Roblox (same quality levels as the tip: 3, 5, 7, 9)
+                string q = new[] { "3", "5", "7", "9" }[Math.Max(0, Math.Min(3, s.Tier))];
+                add("GraphicsQualityLevel", q); add("SavedQualityLevel", q);
+                add("Fullscreen", "true"); add("FramerateCap", "-1");
+            }
             else if (f.EndsWith(".xml"))
             {
                 kind = 5;   // Red Dead 2, GTA V, Dyson Sphere Program
                 add("motionBlur", "false"); add("vSync", "false|0"); add("VSync", "0|false"); add("MotionBlurStrength", "0.000000"); add("SSAO", "0");
+            }
+            else if (f.StartsWith("settings_") && f.EndsWith(".dat"))
+            {
+                kind = 7;   // ROB RUN
+                add("depth_of_field", "false"); add("fullscreen_setting", "true"); add("render_scale_setting", "1");
+                if (s.Tier <= 1) { add("screen_space_reflections_setting", "false"); add("settings_grass", "low"); add("settings_water", "low"); }
+                add("streaming_mipmaps_memory_budget_v2", s.VramMb >= 12000 ? "4096" : s.VramMb >= 8000 ? "3072" : "2048");
+                add("anisotropic_filtering", s.Tier >= 1 ? "2" : "1");
             }
             else kind = -1;
             return v;
@@ -29374,7 +29448,7 @@ namespace MouseSettingsApp
                     try { games = GameAdvisor.InstalledGames(); } catch { games = new List<string>(); }
                     try { found = GameAdvisor.UnrealConfigs(); } catch { found = new Dictionary<string, string>(); }
                     // an Unreal settings folder ("FortniteGame") goes with the installed game it belongs to, else it's listed on its own
-                    Func<string, string> norm = x => Regex.Replace(x.ToLowerInvariant(), "[^a-z0-9]", "");
+                    Func<string, string> norm = GameAdvisor.GameKey;
                     foreach (var kv in found)
                     {
                         string k = norm(kv.Key);
