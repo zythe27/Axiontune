@@ -2756,6 +2756,38 @@ namespace MouseSettingsApp
                 else if (v[0] == 's') SetLm(path, n, v.Substring(1));
             }
         }
+        // Nagle's delay is turned off per network connection: TcpAckFrequency and TCPNoDelay set to 1 on every interface.
+        const string PowerThrottleKey = @"SYSTEM\CurrentControlSet\Control\Power\PowerThrottling", DoKey = @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization";
+        const string KernelKey = @"SYSTEM\CurrentControlSet\Control\Session Manager\kernel", TcpIf = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
+        static string[] TcpInterfaces()
+        {
+            try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(TcpIf)) return k == null ? new string[0] : k.GetSubKeyNames(); } catch { return new string[0]; }
+        }
+        static bool NagleAllOff()
+        {
+            var all = TcpInterfaces();
+            if (all.Length == 0) return false;
+            foreach (var g in all)
+                if ((LmInt(TcpIf + "\\" + g, "TcpAckFrequency") ?? 0) != 1 || (LmInt(TcpIf + "\\" + g, "TCPNoDelay") ?? 0) != 1) return false;
+            return true;
+        }
+        static void NagleSet(bool on)
+        {
+            foreach (var g in TcpInterfaces())
+            {
+                SetLm(TcpIf + "\\" + g, "TcpAckFrequency", on ? null : (object)1);
+                SetLm(TcpIf + "\\" + g, "TCPNoDelay", on ? null : (object)1);
+            }
+        }
+        static string NagleRaw() { return string.Join("|", TcpInterfaces().Select(g => g + ">" + LmRaw(TcpIf + "\\" + g, "TcpAckFrequency", "TCPNoDelay")).ToArray()); }
+        static void NagleRestore(string raw)
+        {
+            foreach (var part in raw.Split('|'))
+            {
+                int gt = part.IndexOf('>'); if (gt <= 0) continue;
+                LmRestore(TcpIf + "\\" + part.Substring(0, gt), part.Substring(gt + 1));
+            }
+        }
         const string Gfx = @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", Prio = @"SYSTEM\CurrentControlSet\Control\PriorityControl",
                      SysProf = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile", GamesTask = SysProf + @"\Tasks\Games";
         static void DwordRestore(string path, string name, string raw) { int n; SetDword(path, name, int.TryParse(raw, out n) ? (int?)n : null); }
@@ -3000,6 +3032,42 @@ namespace MouseSettingsApp
             },
             new Item
             {
+                Key = "nagle", Name = "Nagle's delay (network packets)", Best = false, Admin = true,
+                Desc = "Windows waits to bundle small packets. Off sends them at once: lower ping in many games.",
+                Get = () => !NagleAllOff(),
+                Set = on => NagleSet(on),
+                Raw = () => NagleRaw(),
+                Restore = r => NagleRestore(r)
+            },
+            new Item
+            {
+                Key = "timer", Name = "Precise timer for games", Best = true, Admin = true,
+                Desc = "Lets a game ask for a finer system clock (Windows 11): steadier frames, less input delay.",
+                Get = () => (LmInt(KernelKey, "GlobalTimerResolutionRequests") ?? 0) == 1,
+                Set = on => SetLm(KernelKey, "GlobalTimerResolutionRequests", on ? (object)1 : null),
+                Raw = () => LmRaw(KernelKey, "GlobalTimerResolutionRequests"),
+                Restore = r => LmRestore(KernelKey, r)
+            },
+            new Item
+            {
+                Key = "powerthrottle", Name = "Power throttling", Best = false, Admin = true,
+                Desc = "Windows slows apps to save power. Off keeps your game and its helpers at full speed.",
+                Get = () => (LmInt(PowerThrottleKey, "PowerThrottlingOff") ?? 0) != 1,
+                Set = on => SetLm(PowerThrottleKey, "PowerThrottlingOff", on ? null : (object)1),
+                Raw = () => LmRaw(PowerThrottleKey, "PowerThrottlingOff"),
+                Restore = r => LmRestore(PowerThrottleKey, r)
+            },
+            new Item
+            {
+                Key = "dosharing", Name = "Windows uploading updates to others", Best = false, Admin = true,
+                Desc = "Windows can send update files to other PCs. Off stops that upload from using your internet.",
+                Get = () => (LmInt(DoKey, "DODownloadMode") ?? 1) != 0,
+                Set = on => SetLm(DoKey, "DODownloadMode", on ? null : (object)0),
+                Raw = () => LmRaw(DoKey, "DODownloadMode"),
+                Restore = r => LmRestore(DoKey, r)
+            },
+            new Item
+            {
                 Key = "transparency", Name = "Transparency effects", Best = false,
                 Desc = "See-through taskbar and windows. Off takes a little work off the graphics card.",
                 Get = () => (GetDword(Personalize, "EnableTransparency") ?? 1) != 0,
@@ -3061,6 +3129,252 @@ namespace MouseSettingsApp
 
     // Whole PC tab: a check-up (memory, drive space, junk files, time since restart, startup apps), cleaning leftover
     // files and turning startup apps off the way Task Manager does. Nothing here needs anything installed.
+    // A thin usage bar for the Your PC tab (value 0-100, or less than 0 for "not available").
+    class UsageBar : Control
+    {
+        double v = -1;
+        public double Value { get { return v; } set { if (value != v) { v = value; Invalidate(); } } }
+        public UsageBar() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); BackColor = Ui.Surface; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics; g.Clear(BackColor);
+            var track = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var b = new SolidBrush(Ui.Mix(Ui.Surface, Ui.ButtonBorder, 0.6))) g.FillRectangle(b, track);
+            if (v >= 0)
+            {
+                int w = (int)Math.Round((Width - 1) * Math.Min(100, v) / 100.0);
+                using (var b = new SolidBrush(v >= 90 ? Color.FromArgb(220, 90, 70) : Ui.Accent)) g.FillRectangle(b, 0, 0, w, Height - 1);
+            }
+            using (var pen = new Pen(Ui.ButtonBorder)) g.DrawRectangle(pen, track);
+        }
+    }
+
+    // Your PC tab: reads (never changes) the processor, graphics card, memory, drives and drivers.
+    static class YourPc
+    {
+        public class Live
+        {
+            public double Cpu = -1, Gpu = -1, GpuMemPct = -1, MemPct = -1, DrivePct = -1;
+            public double CpuTemp = double.NaN, GpuTemp = double.NaN, GpuFan = double.NaN;
+            public string GpuMem = "", MemText = "", DriveText = "", OtherDrives = "", FanText = "";
+        }
+        public class Driver { public string Kind, Name, Version, Provider; public DateTime Date; }
+
+        static PerformanceCounter cpuCounter;
+        static List<string> gpuNames = new List<string>(); static List<PerformanceCounter> gpuCounters = new List<PerformanceCounter>(), thermal = new List<PerformanceCounter>();
+        static int tick; static bool acpiFailed;
+
+        [StructLayout(LayoutKind.Sequential)]
+        class Mem { public uint Len = 64, Load; public ulong Total, Avail, Pf, PfAvail, Virt, VirtAvail, Ext; }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] Mem m);
+
+        static string Gb(double bytes) { return (bytes / 1073741824.0).ToString("0.0") + " GB"; }
+
+        static void Rebuild()
+        {
+            foreach (var c in gpuCounters) try { c.Dispose(); } catch { }
+            gpuCounters = new List<PerformanceCounter>(); gpuNames = new List<string>();
+            try
+            {
+                if (PerformanceCounterCategory.Exists("GPU Engine"))
+                {
+                    var cat = new PerformanceCounterCategory("GPU Engine");
+                    foreach (var n in cat.GetInstanceNames())
+                        if (n.IndexOf("engtype_3D", StringComparison.OrdinalIgnoreCase) >= 0)
+                            try { var pc = new PerformanceCounter("GPU Engine", "Utilization Percentage", n, true); pc.NextValue(); gpuCounters.Add(pc); gpuNames.Add(n); } catch { }
+                }
+            }
+            catch { }
+            if (thermal.Count == 0)
+                try
+                {
+                    if (PerformanceCounterCategory.Exists("Thermal Zone Information"))
+                        foreach (var n in new PerformanceCounterCategory("Thermal Zone Information").GetInstanceNames())
+                            try { var pc = new PerformanceCounter("Thermal Zone Information", "Temperature", n, true); pc.NextValue(); thermal.Add(pc); } catch { }
+                }
+                catch { }
+        }
+
+        // The board's own temperature sensor through Windows' management data (needs admin on most PCs). NaN when there is none.
+        static double AcpiTemp()
+        {
+            if (acpiFailed) return double.NaN;
+            try
+            {
+                Type lt = Type.GetTypeFromProgID("WbemScripting.SWbemLocator");
+                if (lt == null) { acpiFailed = true; return double.NaN; }
+                object loc = Activator.CreateInstance(lt);
+                object svc = lt.InvokeMember("ConnectServer", System.Reflection.BindingFlags.InvokeMethod, null, loc, new object[] { ".", @"root\wmi" });
+                object set = svc.GetType().InvokeMember("ExecQuery", System.Reflection.BindingFlags.InvokeMethod, null, svc, new object[] { "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature" });
+                double best = double.NaN;
+                foreach (object o in (System.Collections.IEnumerable)set)
+                {
+                    object props = o.GetType().InvokeMember("Properties_", System.Reflection.BindingFlags.GetProperty, null, o, null);
+                    object p = props.GetType().InvokeMember("Item", System.Reflection.BindingFlags.GetProperty, null, props, new object[] { "CurrentTemperature" });
+                    object v = p.GetType().InvokeMember("Value", System.Reflection.BindingFlags.GetProperty, null, p, null);
+                    double c = Convert.ToDouble(v) / 10.0 - 273.15;
+                    if (c > 10 && c < 120 && (double.IsNaN(best) || c > best)) best = c;
+                }
+                if (double.IsNaN(best)) acpiFailed = true;
+                return best;
+            }
+            catch { acpiFailed = true; return double.NaN; }
+        }
+
+        // NVIDIA's own management library, which comes with the graphics driver. Reads temperature, fan, use and memory.
+        static class Nvml
+        {
+            [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string path);
+            [DllImport("nvml.dll")] static extern int nvmlInit_v2();
+            [DllImport("nvml.dll")] static extern int nvmlDeviceGetCount_v2(out uint n);
+            [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint i, out IntPtr h);
+            [DllImport("nvml.dll")] static extern int nvmlDeviceGetTemperature(IntPtr h, int sensor, out uint t);
+            [DllImport("nvml.dll")] static extern int nvmlDeviceGetFanSpeed(IntPtr h, out uint pct);
+            [DllImport("nvml.dll")] static extern int nvmlDeviceGetUtilizationRates(IntPtr h, out Util u);
+            [DllImport("nvml.dll")] static extern int nvmlDeviceGetMemoryInfo(IntPtr h, out MemInfo m);
+            [StructLayout(LayoutKind.Sequential)] struct Util { public uint Gpu, Memory; }
+            [StructLayout(LayoutKind.Sequential)] struct MemInfo { public ulong Total, Free, Used; }
+            static int state;   // 0 not tried, 1 ready, -1 not on this PC
+            static IntPtr dev;
+
+            static void Start()
+            {
+                state = -1;
+                foreach (var p in new[] { "nvml.dll", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvml.dll") })
+                    if (LoadLibrary(p) != IntPtr.Zero) { state = 0; break; }
+                if (state != 0) return;
+                state = -1;
+                if (nvmlInit_v2() != 0) return;
+                uint n; if (nvmlDeviceGetCount_v2(out n) != 0 || n == 0) return;
+                ulong most = 0;
+                for (uint i = 0; i < n; i++)
+                {
+                    IntPtr h; MemInfo m;
+                    if (nvmlDeviceGetHandleByIndex_v2(i, out h) != 0) continue;
+                    if (nvmlDeviceGetMemoryInfo(h, out m) == 0 && (dev == IntPtr.Zero || m.Total > most)) { dev = h; most = m.Total; }
+                }
+                if (dev != IntPtr.Zero) state = 1;
+            }
+
+            public static void Read(Live r)
+            {
+                if (state == 0 || state == 0 && dev == IntPtr.Zero) { try { Start(); } catch { state = -1; } }
+                if (state != 1) return;
+                uint t, f; Util u; MemInfo m;
+                if (nvmlDeviceGetTemperature(dev, 0, out t) == 0) r.GpuTemp = t;
+                if (nvmlDeviceGetFanSpeed(dev, out f) == 0) r.GpuFan = f;
+                if (nvmlDeviceGetUtilizationRates(dev, out u) == 0) r.Gpu = u.Gpu;
+                if (nvmlDeviceGetMemoryInfo(dev, out m) == 0 && m.Total > 0)
+                { r.GpuMemPct = 100.0 * m.Used / m.Total; r.GpuMem = (m.Used / 1073741824.0).ToString("0.0") + " of " + (m.Total / 1073741824.0).ToString("0.0") + " GB"; }
+            }
+        }
+        public static Live Read()
+        {
+            var r = new Live();
+            try
+            {
+                if (cpuCounter == null) { cpuCounter = new PerformanceCounter("Processor", "% Processor Time", "_Total", true); cpuCounter.NextValue(); }
+                else r.Cpu = Math.Min(100, cpuCounter.NextValue());
+            }
+            catch { cpuCounter = null; }
+            if (tick++ % 15 == 0) Rebuild();
+            try
+            {
+                if (gpuCounters.Count > 0)
+                {
+                    var per = new Dictionary<string, double>();
+                    for (int i = 0; i < gpuCounters.Count; i++)
+                    {
+                        var mm = Regex.Match(gpuNames[i], @"luid_\w+_\w+");
+                        string id = mm.Success ? mm.Value : "x"; double v = 0;
+                        try { v = gpuCounters[i].NextValue(); } catch { }
+                        per[id] = (per.ContainsKey(id) ? per[id] : 0) + v;
+                    }
+                    r.Gpu = Math.Min(100, per.Values.Max());   // the busiest adapter, not a sum with the built-in graphics
+                }
+            }
+            catch { }
+            try
+            {
+                double best = double.NaN;
+                foreach (var c in thermal) try { double k = c.NextValue(); double cel = k - 273.15; if (cel > 10 && cel < 120 && (double.IsNaN(best) || cel > best)) best = cel; } catch { }
+                r.CpuTemp = best;
+            }
+            catch { }
+            try
+            {
+                var m = new Mem();
+                if (GlobalMemoryStatusEx(m)) { r.MemPct = m.Load; r.MemText = Gb(m.Total - m.Avail) + " of " + Gb(m.Total) + " in use"; }
+            }
+            catch { }
+            try
+            {
+                string sys = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+                var others = new List<string>();
+                foreach (var d in DriveInfo.GetDrives())
+                {
+                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                    double used = d.TotalSize - d.TotalFreeSpace, pct = 100.0 * used / d.TotalSize;
+                    string txt = d.Name.TrimEnd('\\') + " " + Gb(d.TotalFreeSpace) + " free of " + Gb(d.TotalSize);
+                    if (string.Equals(d.Name, sys, StringComparison.OrdinalIgnoreCase)) { r.DrivePct = pct; r.DriveText = txt; } else others.Add(txt);
+                }
+                r.OtherDrives = others.Count == 0 ? "" : string.Join("   ·   ", others.ToArray());
+            }
+            catch { }
+            // NVIDIA cards: read straight from the driver (nvml.dll). Nothing is run or changed.
+            try { Nvml.Read(r); } catch { }
+            if (double.IsNaN(r.CpuTemp)) { try { r.CpuTemp = AcpiTemp(); } catch { } }            return r;
+        }
+
+        // Installed drivers for graphics, network and sound, read from the Windows driver list. Read-only.
+        public static List<Driver> Drivers()
+        {
+            var list = new List<Driver>();
+            foreach (var cls in new[] { new[] { "Graphics", "{4d36e968-e325-11ce-bfc1-08002be10318}" }, new[] { "Network", "{4d36e972-e325-11ce-bfc1-08002be10318}" }, new[] { "Sound", "{4d36e96c-e325-11ce-bfc1-08002be10318}" } })
+            {
+                try
+                {
+                    using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\" + cls[1]))
+                    {
+                        if (key == null) continue;
+                        int n = 0;
+                        foreach (var sub in key.GetSubKeyNames())
+                        {
+                            if (!Regex.IsMatch(sub, @"^\d{4}$")) continue;
+                            using (var k = key.OpenSubKey(sub))
+                            {
+                                if (k == null) continue;
+                                string name = k.GetValue("DriverDesc") as string, ver = k.GetValue("DriverVersion") as string, prov = k.GetValue("ProviderName") as string, ds = k.GetValue("DriverDate") as string;
+                                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(ver)) continue;
+                                if (Regex.IsMatch(name, "basic display|remote|virtual|vpn|miniport|wan |bluetooth|loopback|tap-|wintun|hyper-v|vmware|virtualbox|parsec|nvidia virtual|steam streaming|voicemod|oculus|vb-audio", RegexOptions.IgnoreCase)) continue;
+                                DateTime dt; DateTime.TryParse((ds ?? "").Replace("-", "/"), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt);
+                                if (n >= 2) continue;
+                                list.Add(new Driver { Kind = cls[0], Name = name.Trim(), Version = ver, Provider = prov ?? "", Date = dt });
+                                n++;
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+            if (list.Any(d => d.Kind == "Graphics" && GameAdvisor.IsDiscrete(d.Name)))
+                list.RemoveAll(d => d.Kind == "Graphics" && !GameAdvisor.IsDiscrete(d.Name));
+            return list;
+        }
+
+        // NVIDIA's driver number as people know it (32.0.15.7283 is 572.83).
+        public static string FriendlyVersion(Driver d)
+        {
+            var m = Regex.Match(d.Version, @"^\d+\.\d+\.(\d+)\.(\d+)$");
+            if (m.Success && d.Name.IndexOf("nvidia", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                string all = (m.Groups[1].Value + m.Groups[2].Value.PadLeft(4, '0'));
+                if (all.Length >= 5) return all.Substring(all.Length - 5, 3) + "." + all.Substring(all.Length - 2);
+            }
+            return d.Version;
+        }
+    }
+
     static class PcTune
     {
         // Makes a Windows restore point before Optimize my PC changes admin settings (Axiontune already runs as admin then,
@@ -5298,6 +5612,13 @@ namespace MouseSettingsApp
             new Game { Key = "roblox", Name = "Roblox", Exes = new[] { "RobloxPlayerBeta.exe" }, Paths = new[] { @"%LOCALAPPDATA%\Roblox\Versions" } },
             new Game { Key = "fortnite", Name = "Fortnite", Exes = new[] { "FortniteClient-Win64-Shipping.exe" }, Paths = new[] { @"%ProgramFiles%\Epic Games\Fortnite" } },
             new Game { Key = "apex", Name = "Apex Legends", Exes = new[] { "r5apex.exe", "r5apex_dx12.exe" }, Paths = new[] { Steam + "Apex Legends", @"%ProgramFiles%\EA Games\Apex" } },
+            new Game { Key = "dota2", Name = "Dota 2", Exes = new[] { "dota2.exe" }, Paths = new[] { Steam + @"dota 2 beta\game\bin\win64\dota2.exe" } },
+            new Game { Key = "rocketleague", Name = "Rocket League", Exes = new[] { "RocketLeague.exe" }, Paths = new[] { Steam + "rocketleague", @"%ProgramFiles%\Epic Games\rocketleague" } },
+            new Game { Key = "pubg", Name = "PUBG: BATTLEGROUNDS", Exes = new[] { "TslGame.exe" }, Paths = new[] { Steam + "PUBG" } },
+            new Game { Key = "marvelrivals", Name = "Marvel Rivals", Exes = new[] { "Marvel-Win64-Shipping.exe" }, Paths = new[] { Steam + "MarvelRivals" } },
+            new Game { Key = "dbd", Name = "Dead by Daylight", Exes = new[] { "DeadByDaylight-Win64-Shipping.exe" }, Paths = new[] { Steam + "Dead by Daylight" } },
+            new Game { Key = "helldivers2", Name = "Helldivers 2", Exes = new[] { "helldivers2.exe" }, Paths = new[] { Steam + "Helldivers 2" } },
+            new Game { Key = "tarkov", Name = "Escape from Tarkov", Exes = new[] { "EscapeFromTarkov.exe" }, Paths = new[] { @"C:\Battlestate Games\EFT" } },
         };
 
         // Policies made before the app was called Axiontune start with "GearDeck ": they are still read, and replaced when saved.
@@ -8305,7 +8626,18 @@ namespace MouseSettingsApp
         {
             public bool DriverInstalled, FilterOn;
             public string InstanceId, DriverKey;
-            public int Interval = -1, Patch = -1, SetHz;
+            public int Interval = -1, Patch = -1, SetHz, FileCapHz;
+        }
+
+        // What the installed driver file can do (its own description says 1KHz, 2KHz-4KHz or 4KHz-8KHz); 0 when it does not say.
+        public static int FileCap()
+        {
+            try
+            {
+                string desc = FileVersionInfo.GetVersionInfo(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\hidusbf.sys")).FileDescription ?? "";
+                return desc.Contains("4KHz-8KHz") ? 8000 : desc.Contains("2KHz-4KHz") ? 4000 : desc.Contains("No Patching") || desc.Contains("1KHz") ? 1000 : 0;
+            }
+            catch { return 0; }
         }
 
         public static int IntervalFor(int hz) { return hz >= 8000 ? 1 : hz >= 4000 ? 2 : hz >= 2000 ? 3 : 4; }
@@ -8368,19 +8700,31 @@ namespace MouseSettingsApp
                     catch { r.Patch = 1; }
                 }
                 r.SetHz = r.FilterOn && r.Interval > 0 ? Math.Min(HzOf(r.Interval), CapOf(r.Patch)) : 0;
+                r.FileCapHz = r.DriverInstalled ? FileCap() : 0;
+                if (r.SetHz > 0 && r.FileCapHz > 0) r.SetHz = Math.Min(r.SetHz, r.FileCapHz);   // never show more than the installed driver can really do
             }
             catch { }
             return r;
         }
 
         // Sets the rate and restarts the controller. Returns null when done, or what went wrong.
-        public static string Apply(int hz)
+        // What would stop this rate right now (null = nothing). Changes nothing.
+        public static string Check(int hz)
         {
             var r = Read();
             if (!r.DriverInstalled) return "The overclock driver isn't installed.";
             if (r.InstanceId == null) return "Plug in your DualSense with the USB cable.";
+            if (r.FileCapHz > 0 && hz > r.FileCapHz) return "The driver you installed only does up to " + r.FileCapHz + " Hz. For " + hz + " Hz install the 4KHz-8KHz build of hidusbf (and the controller has to be plugged straight into the PC).";
             if (!r.FilterOn) return "The driver isn't set on this controller yet. Open its Setup.exe, tick \"Filter On Device\" for the controller, and click Restart once.";
             if (r.DriverKey == null || r.DriverKey.IndexOf('\'') >= 0 || r.InstanceId.IndexOf('\'') >= 0) return "Couldn't find the controller's settings.";
+            return null;
+        }
+
+        public static string Apply(int hz)
+        {
+            string stop = Check(hz);
+            if (stop != null) return stop;
+            var r = Read();
             string script =
                 "$ErrorActionPreference = 'Stop'\r\n" +
                 "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\" + r.DriverKey + "' -Name bInterval -Value " + IntervalFor(hz) + " -Type DWord\r\n" +
@@ -9439,7 +9783,7 @@ namespace MouseSettingsApp
     static class Backdrop
     {
         // 6 was "Your picture" (a picked file or a Wallpaper Engine wallpaper): taken out, its number stays unused.
-        public static readonly string[] Names = { "Off", "Starfield", null, "Nebula", "Aurora", "Fireflies", null, "Retro grid", "Rain", "Waves", "Bokeh", "Constellation" };   // 2 was Galaxy: taken out
+        public static readonly string[] Names = { "Off", "Starfield", null, "Nebula", "Comets", "Prisms", null, "Orbits", "Hex grid", "Sunbeams", "Bokeh", "Constellation" };   // 2 was Galaxy: taken out
         // Background colors: 0 follows the app color, the rest are fixed looks (Rainbow slowly cycles).
         public static readonly string[] TintNames = { "App color", "Rainbow", "Ice", "Fire", "Toxic", "Mono" };
         public static int Tint;
@@ -9465,7 +9809,6 @@ namespace MouseSettingsApp
         public static Control Root;                    // the main window: Frame is in its client coordinates
         static double t;
         static float[] sx, sy, sz, sph, sl;            // stars: place (0-1), size, twinkle phase, depth layer
-        static float[] fx, fph, fsp;                   // fireflies: column, phase, rising speed
         static float[] cx, cy, cvx, cvy;               // constellation: dots (place 0-1, drift)
         static Image pic; static MemoryStream picData;
         static int picFrames, picIndex; static int[] picDelays; static double picClock;
@@ -9579,11 +9922,11 @@ namespace MouseSettingsApp
                     case 1: Stars(g, size, 1f); break;
                     case 11: Constellation(g, size); break;
                     case 3: Stars(g, size, .45f); break;
-                    case 4: Aurora(g, size); Stars(g, size, .45f); break;
-                    case 5: Fireflies(g, size); break;
-                    case 7: RetroGrid(g, size); break;
-                    case 8: Rain(g, size); break;
-                    case 9: Waves(g, size); break;
+                    case 4: Comets(g, size); Stars(g, size, .45f); break;
+                    case 5: Prisms(g, size); break;
+                    case 7: Orbits(g, size); break;
+                    case 8: HexGrid(g, size); break;
+                    case 9: Sunbeams(g, size); break;
                     case 10: Bokeh(g, size); break;
                     case Picture: if (!softLayer) PictureFrame(g, size, dt); break;   // a still picture: full window resolution
                 }
@@ -9756,134 +10099,121 @@ namespace MouseSettingsApp
             }
         }
 
-        static void Aurora(Graphics g, Size size)
+        // Comets: a slow meteor shower, each head trailing a long tail that fades away.
+        static void Comets(Graphics g, Size size)
         {
-            float W = size.Width, H = size.Height;
-            Color[] cols = { Color.FromArgb(40, 230, 170), Acc, Color.FromArgb(140, 80, 255) };
-            for (int i = 0; i < cols.Length; i++)
-            {
-                float baseY = H * (.42f + .14f * i), amp = H * .07f, tall = H * (.28f + .06f * i);
-                var top = new List<PointF>();
-                for (float x = -20; x <= W + 20; x += 18)
-                    top.Add(new PointF(x, baseY + amp * (float)Math.Sin(x * .0055 + t * .45 * (1 + i * .3) + i * 2) + amp * .5f * (float)Math.Sin(x * .013 - t * .3 + i)));
-                var poly = new List<PointF>(top);
-                for (int k = top.Count - 1; k >= 0; k--) poly.Add(new PointF(top[k].X, top[k].Y - tall));
-                using (var br = new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(0, baseY - tall - amp * 2, W, tall + amp * 4),
-                           Color.FromArgb(0, cols[i]), Color.FromArgb(A(.42f * Power), cols[i]), 90f))
-                    g.FillPolygon(br, poly.ToArray());
-                using (var pen = new Pen(Color.FromArgb(A(.5f * Power), Ui.Mix(cols[i], Color.White, .4)), 2f)) g.DrawCurve(pen, top.ToArray());
-            }
-        }
-
-        static void Fireflies(Graphics g, Size size)
-        {
-            if (fx == null)
-            {
-                var r = new Random(11); int n = 70;
-                fx = new float[n]; fph = new float[n]; fsp = new float[n];
-                for (int i = 0; i < n; i++) { fx[i] = (float)r.NextDouble(); fph[i] = (float)r.NextDouble(); fsp[i] = .02f + (float)r.NextDouble() * .04f; }
-            }
-            float W = size.Width, H = size.Height;
-            var warm = Ui.Mix(Acc, Color.FromArgb(255, 214, 120), .55);
-            using (var b = new SolidBrush(warm))
-                for (int i = 0; i < fx.Length; i++)
+            float W = size.Width, H = size.Height, M = Math.Max(W, H);
+            var col = Ui.Mix(Acc, Color.White, .45);
+            using (var pen = new Pen(col, 1.5f))
+            using (var b = new SolidBrush(col))
+                for (int i = 0; i < 9; i++)
                 {
-                    double life = (fph[i] + t * fsp[i]) % 1.0;
-                    float y = (float)(1.05 - life * 1.1) * H;
-                    float x = (fx[i] + .03f * (float)Math.Sin(t * .8 + i)) * W;
-                    float a = (float)Math.Sin(life * Math.PI) * (.55f + .45f * (float)Math.Sin(t * 2.3 + i * 1.7)) * Power;
-                    float d = 3 + (i % 3);
-                    b.Color = Color.FromArgb(A(a * .18f), warm); g.FillEllipse(b, x - d * 3, y - d * 3, d * 6, d * 6);
-                    b.Color = Color.FromArgb(A(a * .35f), warm); g.FillEllipse(b, x - d * 1.6f, y - d * 1.6f, d * 3.2f, d * 3.2f);
-                    b.Color = Color.FromArgb(A(a), Ui.Mix(warm, Color.White, .6)); g.FillEllipse(b, x - d / 2, y - d / 2, d, d);
+                    double rate = .05 + .018 * (i % 4), u = t * rate + i * .137;
+                    int cycle = (int)Math.Floor(u); double life = u - cycle;
+                    float h1 = (float)Math.Abs(Math.Sin((cycle + 1) * 12.9898 + i * 78.233) * 43758.5453 % 1.0);
+                    float sx0 = (.15f + 1.0f * h1) * W, sy0 = -.1f * H, len = M * (.16f + .05f * (i % 3));
+                    float dx = -.62f, dy = .78f, dist = (float)life * (H * 1.35f);
+                    float hx = sx0 + dx * dist * 1.1f, hy = sy0 + dy * dist;
+                    float vis = (float)Math.Sin(Math.Min(1.0, life * 1.15) * Math.PI) * Power;
+                    const int seg = 12;
+                    for (int k = 0; k < seg; k++)
+                    {
+                        float f0 = (float)k / seg, f1 = (float)(k + 1) / seg, a = (1f - f0) * (1f - f0) * .8f * vis;
+                        pen.Width = 2.4f * (1f - f0) + .5f;
+                        pen.Color = Color.FromArgb(A(a), col);
+                        g.DrawLine(pen, hx - dx * len * f0, hy - dy * len * f0, hx - dx * len * f1, hy - dy * len * f1);
+                    }
+                    b.Color = Color.FromArgb(A(.2f * vis), col); g.FillEllipse(b, hx - 7, hy - 7, 14, 14);
+                    b.Color = Color.FromArgb(A(.95f * vis), Color.White); g.FillEllipse(b, hx - 2, hy - 2, 4, 4);
                 }
         }
 
-        // Retro grid: a striped sun on the horizon and a glowing floor grid rolling toward you.
-        static void RetroGrid(Graphics g, Size size)
+        // Orbits: tilted rings around a soft glowing core, a small light circling on each at its own speed.
+        static void Orbits(Graphics g, Size size)
         {
-            float W = size.Width, H = size.Height, hy = H * .56f;
-            var c = Acc; var hot = Ui.Mix(c, Color.FromArgb(255, 60, 170), .55); var gold = Ui.Mix(c, Color.FromArgb(255, 200, 90), .6);
-            float r = Math.Min(W, H) * .24f, cx = W * .5f, cy = hy - r * .3f;
-            var sun = new RectangleF(cx - r, cy - r, r * 2, r * 2);
+            float W = size.Width, H = size.Height, M = Math.Min(W, H);
+            var c = Acc; var hi = Ui.Mix(c, Color.White, .5);
             var st = g.Save();
-            g.SetClip(new RectangleF(0, 0, W, hy));
-            using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(sun, Color.FromArgb(A(.5f * Power), gold), Color.FromArgb(A(.5f * Power), hot), 90f))
-                g.FillEllipse(lg, sun);
-            g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;   // cut the sun's stripes, they slide down slowly
-            using (var clear = new SolidBrush(Color.Transparent))
-                for (int k = 0; k < 7; k++)
+            g.TranslateTransform(W * .5f, H * .5f);
+            g.RotateTransform(-22f);
+            using (var core = new SolidBrush(c))
+            {
+                core.Color = Color.FromArgb(A(.10f * Power), c); g.FillEllipse(core, -M * .1f, -M * .1f, M * .2f, M * .2f);
+                core.Color = Color.FromArgb(A(.35f * Power), hi); g.FillEllipse(core, -M * .03f, -M * .03f, M * .06f, M * .06f);
+            }
+            using (var pen = new Pen(c, 1.2f))
+            using (var b = new SolidBrush(hi))
+                for (int i = 0; i < 6; i++)
                 {
-                    float f = (float)((k + t * .15) % 7) / 7f, y = cy - r * .25f + (hy - cy + r * .25f) * f, h = 1.5f + f * r * .07f;
-                    g.FillRectangle(clear, cx - r, y, r * 2, h);
+                    float rx0 = Math.Max(W, H) * (.12f + .1f * i), ry0 = rx0 * (.34f + .05f * i);
+                    pen.Color = Color.FromArgb(A((.34f - .03f * i) * Power), c);
+                    g.DrawEllipse(pen, -rx0, -ry0, rx0 * 2, ry0 * 2);
+                    double ang = t * (.5 - .06 * i) * (i % 2 == 0 ? 1 : -1) + i * 1.9;
+                    float px = rx0 * (float)Math.Cos(ang), py = ry0 * (float)Math.Sin(ang), d = 4f + (i % 3);
+                    b.Color = Color.FromArgb(A(.16f * Power), hi); g.FillEllipse(b, px - d * 2.5f, py - d * 2.5f, d * 5, d * 5);
+                    b.Color = Color.FromArgb(A(.9f * Power), hi); g.FillEllipse(b, px - d / 2, py - d / 2, d, d);
                 }
             g.Restore(st);
-            using (var glow = new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(0, hy - H * .08f, W, H * .08f + 1), Color.FromArgb(0, hot), Color.FromArgb(A(.28f * Power), hot), 90f))
-                g.FillRectangle(glow, 0, hy - H * .08f, W, H * .08f);
-            using (var pen = new Pen(Color.FromArgb(A(.8f * Power), Ui.Mix(hot, Color.White, .35)), 2f)) g.DrawLine(pen, 0, hy, W, hy);
-            using (var pen = new Pen(c, 1.3f))
-            {
-                const int rows = 14;
-                double roll = t * .35 % 1.0;
-                for (int k = 0; k < rows; k++)
-                {
-                    float z = (float)((k + roll) / rows), y = hy + (H - hy) * z * z;
-                    pen.Color = Color.FromArgb(A((.12f + .55f * z) * Power), c);
-                    g.DrawLine(pen, 0, y, W, y);
-                }
-                for (int i = -16; i <= 16; i++)
-                {
-                    pen.Color = Color.FromArgb(A(.38f * Power), c);
-                    g.DrawLine(pen, cx + i * W * .018f, hy, cx + i * W * .14f, H);
-                }
-            }
         }
-
-        // Rain: thin slanted streaks in the background color, nearer ones longer and faster.
-        static float[] rx, ry, rd;
-        static void Rain(Graphics g, Size size)
+        // Prisms: translucent glass triangles turning slowly as they drift, edges catching the light.
+        static void Prisms(Graphics g, Size size)
         {
-            if (rx == null)
-            {
-                var r = new Random(23); int n = 170;
-                rx = new float[n]; ry = new float[n]; rd = new float[n];
-                for (int i = 0; i < n; i++) { rx[i] = (float)r.NextDouble(); ry[i] = (float)r.NextDouble(); rd[i] = (float)r.NextDouble(); }
-            }
-            float W = size.Width, H = size.Height;
-            var c = Ui.Mix(Acc, Color.White, .35);
+            float W = size.Width, H = size.Height, M = Math.Max(W, H);
+            Color[] cols = { Acc, Ui.Mix(Acc, Color.FromArgb(255, 90, 190), .55), Ui.Mix(Acc, Color.FromArgb(70, 220, 255), .55), Ui.Mix(Acc, Color.White, .4) };
+            var tri = new PointF[3];
+            using (var b = new SolidBrush(Acc))
+            using (var pen = new Pen(Acc, 1.2f))
+                for (int i = 0; i < 16; i++)
+                {
+                    double h = Math.Abs(Math.Sin(i * 12.9898) * 43758.5453 % 1.0), h2 = Math.Abs(Math.Sin(i * 78.233) * 24634.6345 % 1.0), h3 = Math.Abs(Math.Sin(i * 39.346) * 11435.3 % 1.0);
+                    float x = (float)((h + t * (.004 + .006 * h2) + .03 * Math.Sin(t * .2 + i)) % 1.0) * (W + 160) - 80;
+                    float y = (float)((h2 + t * .003 * (1 + h3)) % 1.0) * (H + 160) - 80;
+                    float rad = M * (.035f + .07f * (float)h3), rot = (float)(t * (.15 + .2 * h) * (i % 2 == 0 ? 1 : -1) + i);
+                    for (int k = 0; k < 3; k++) tri[k] = new PointF(x + rad * (float)Math.Cos(rot + k * 2.0944), y + rad * (float)Math.Sin(rot + k * 2.0944));
+                    var col = cols[i % cols.Length];
+                    float glint = .6f + .4f * (float)Math.Sin(t * .9 + i * 2.1);
+                    b.Color = Color.FromArgb(A(.09f * glint * Power), col); g.FillPolygon(b, tri);
+                    pen.Color = Color.FromArgb(A(.5f * glint * Power), Ui.Mix(col, Color.White, .35)); g.DrawPolygon(pen, tri);
+                }
+        }
+        // Hex grid: a honeycomb of fine outlines that light up in a slow wave rolling across it.
+        static void HexGrid(Graphics g, Size size)
+        {
+            float W = size.Width, H = size.Height, M = Math.Max(W, H), r = Math.Max(26f, M * .035f), dx = r * 1.732f, dy = r * 1.5f;
+            var c = Ui.Mix(Acc, Color.White, .2);
+            var pts = new PointF[6];
             using (var pen = new Pen(c, 1f))
-                for (int i = 0; i < rx.Length; i++)
+            using (var b = new SolidBrush(c))
+                for (int row = -1; row * dy < H + r; row++)
+                    for (int col = -1; col * dx < W + dx; col++)
+                    {
+                        float x = col * dx + ((row & 1) != 0 ? dx / 2 : 0), y = row * dy;
+                        double dist = Math.Sqrt((x - W * .3) * (x - W * .3) + (y - H * .4) * (y - H * .4)) / M;
+                        float w = .5f + .5f * (float)Math.Sin(t * .7 - dist * 7);
+                        w = w * w * w;
+                        for (int k = 0; k < 6; k++) { double an = Math.PI / 180 * (60 * k - 30); pts[k] = new PointF(x + r * .94f * (float)Math.Cos(an), y + r * .94f * (float)Math.Sin(an)); }
+                        if (w > .08f) { b.Color = Color.FromArgb(A(.2f * w * Power), c); g.FillPolygon(b, pts); }
+                        pen.Color = Color.FromArgb(A((.08f + .45f * w) * Power), c);
+                        g.DrawPolygon(pen, pts);
+                    }
+        }
+        // Sunbeams: soft rays of light fanning down from above, slowly swaying and brightening in turn.
+        static void Sunbeams(Graphics g, Size size)
+        {
+            float W = size.Width, H = size.Height, L = (float)Math.Sqrt(W * W + H * H) * 1.2f;
+            var c = Ui.Mix(Acc, Color.FromArgb(255, 225, 150), .45);
+            float ox = W * (.78f + .06f * (float)Math.Sin(t * .12)), oy = -H * .12f;
+            using (var b = new SolidBrush(c))
+                for (int i = 0; i < 9; i++)
                 {
-                    float d = rd[i], len = H * (.03f + .06f * d), sp = .35f + .55f * d;
-                    float y = (float)((ry[i] + t * sp) % 1.2 - .1) * H;
-                    float x = (float)((rx[i] - t * sp * .05) % 1.0 + 1) % 1f * W;
-                    pen.Width = .8f + d * 1.2f;
-                    pen.Color = Color.FromArgb(A((.12f + .4f * d) * Power), c);
-                    g.DrawLine(pen, x, y, x - len * .18f, y + len);
+                    double ang = Math.PI * (.55 + .045 * i) + .07 * Math.Sin(t * .18 + i * 1.3), half = .018 + .012 * (i % 3);
+                    float a = (.35f + .65f * (float)Math.Pow(.5 + .5 * Math.Sin(t * .35 + i * 1.7), 2)) * .2f * Power;
+                    var tri = new[] { new PointF(ox, oy),
+                        new PointF(ox + L * (float)Math.Cos(ang - half), oy + L * (float)Math.Sin(ang - half)),
+                        new PointF(ox + L * (float)Math.Cos(ang + half), oy + L * (float)Math.Sin(ang + half)) };
+                    b.Color = Color.FromArgb(A(a), c); g.FillPolygon(b, tri);
                 }
         }
-
-        // Waves: soft layered swells rolling along the bottom, each edge lightly lit.
-        static void Waves(Graphics g, Size size)
-        {
-            float W = size.Width, H = size.Height;
-            var c = Acc;
-            Color[] cols = { Ui.Mix(c, Color.FromArgb(60, 40, 200), .5), c, Ui.Mix(c, Color.FromArgb(40, 220, 210), .45), Ui.Mix(c, Color.White, .25) };
-            for (int i = 0; i < cols.Length; i++)
-            {
-                float baseY = H * (.5f + .11f * i), amp = H * (.05f - .006f * i);
-                var top = new List<PointF>();
-                for (float x = -20; x <= W + 24; x += 16)
-                    top.Add(new PointF(x, baseY + amp * (float)Math.Sin(x * (.004 + .001 * i) + t * (.5 + .22 * i) + i * 1.7)
-                                           + amp * .35f * (float)Math.Sin(x * .011 - t * .7 + i)));
-                var poly = new List<PointF>(top) { new PointF(W + 24, H + 2), new PointF(-20, H + 2) };
-                using (var br = new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(0, baseY - amp * 2, W, H - baseY + amp * 2 + 2),
-                           Color.FromArgb(A((.2f + .05f * i) * Power), cols[i]), Color.FromArgb(A(.04f * Power), cols[i]), 90f))
-                    g.FillPolygon(br, poly.ToArray());
-                using (var pen = new Pen(Color.FromArgb(A(.45f * Power), Ui.Mix(cols[i], Color.White, .45)), 1.6f)) g.DrawCurve(pen, top.ToArray());
-            }
-        }
-
         // Bokeh: big soft out-of-focus lights drifting up and gently pulsing.
         static float[] bx, by, bsz, bph;
         static void Bokeh(Graphics g, Size size)
@@ -10830,6 +11160,11 @@ namespace MouseSettingsApp
             set { SetInt("navside", value + 1); NavRight = value == 1; }
         }
         public static bool NavCompact { get { return GetInt("navcompact") == 1; } set { SetInt("navcompact", value ? 1 : 0); } }
+        // Your PC tab: which parts show (bit 0 processor, 1 graphics card, 2 memory, 3 drives, 4 drivers) and how often it refreshes (0 fast, 1 normal, 2 slow).
+        public static int YpHide { get { return GetInt("yphide") & 31; } set { SetInt("yphide", value & 31); } }
+        public static int YpSpeed { get { int v = GetInt("ypspeed"); return v >= 0 && v <= 2 ? v : 0; } set { SetInt("ypspeed", value); } }
+        // The PlayStation controller polling rate you picked (Hz), put back when the controller connects and the driver can do it.
+        public static int PsRate { get { int v = GetInt("psrate"); return v == 1000 || v == 2000 || v == 4000 || v == 8000 ? v : 0; } set { SetInt("psrate", value); } }
         public static int NavHidden { get { return GetInt("navhide") & 127; } set { SetInt("navhide", value & 127); } }
         // Look tab: font (0 Clean = Segoe UI, 1 Gamer = Bahnschrift), corners (0 angled, 1 square, 2 extra round, 3 rounded;
         // before 2.0 the 0 meant rounded, so everyone on the old default gets the new angled look),
@@ -11309,6 +11644,12 @@ namespace MouseSettingsApp
         public static Rectangle Zr(Rectangle r)
         {
             return new Rectangle((int)Math.Round(r.X * Zoom), (int)Math.Round(r.Y * Zoom), (int)Math.Round(r.Width * Zoom), (int)Math.Round(r.Height * Zoom));
+        }
+        // On a wide window the pages also stretch sideways (1 = not stretched), so content uses the room beside it. Text keeps its size.
+        public static float XS = 1f;
+        public static Rectangle ZrX(Rectangle r)
+        {
+            return new Rectangle((int)Math.Round(r.X * Zoom * XS), (int)Math.Round(r.Y * Zoom), (int)Math.Round(r.Width * Zoom * XS), (int)Math.Round(r.Height * Zoom));
         }
         // The app font, picked on the Look tab (used from the next start): Clean = Segoe UI, Gamer = Bahnschrift.
         public static readonly string[] FontChoices = { "Segoe UI", "Bahnschrift" };
@@ -15596,7 +15937,7 @@ namespace MouseSettingsApp
         CheckBox chkFocus, chkShadow, chkScrollInactive;
 
         // DPI & polling page
-        const int PageHw = 3, PageDpi = 4, PageTest = 5, PageKb = 6, PageKr = 7, PageKt = 8, PageKl = 9, PageApp = 13, PageCt = 14, PageVib = 15, PageCs = 16, PagePt = 17, PageCal = 18, PagePs = 19, PageKeys = 20, PageBtns = 21, PageSticks = 22, PageMon = 23, PageMonTest = 24, PageMonOsd = 25, PageLayout = 26, PageNet = 27, PageDelay = 28, PageOpt = 29, PageGames = 30, PageApps = 32, PageStream = 33, PageDns = 34, PageMouseRgb = 35, PageKbRgb = 36, PagePadRgb = 37, PageLag = 38, PageLook = 39, PageBg = 40, PagePc = 41, PageAppConf = 43, PageGs = 44, PageGsBtns = 45, PageGameSet = 46;
+        const int PageHw = 3, PageDpi = 4, PageTest = 5, PageKb = 6, PageKr = 7, PageKt = 8, PageKl = 9, PageApp = 13, PageCt = 14, PageVib = 15, PageCs = 16, PagePt = 17, PageCal = 18, PagePs = 19, PageKeys = 20, PageBtns = 21, PageSticks = 22, PageMon = 23, PageMonTest = 24, PageMonOsd = 25, PageLayout = 26, PageNet = 27, PageDelay = 28, PageOpt = 29, PageGames = 30, PageApps = 32, PageStream = 33, PageDns = 34, PageMouseRgb = 35, PageKbRgb = 36, PagePadRgb = 37, PageLag = 38, PageLook = 39, PageBg = 40, PagePc = 41, PageAppConf = 43, PageGs = 44, PageGsBtns = 45, PageGameSet = 46, PageYourPc = 47;
 
         // Polling rate + DPI control (Logitech mice)
         Label rateLabel, rateNow, dpiNow, kbLabel;
@@ -15748,8 +16089,8 @@ namespace MouseSettingsApp
             nav.Controls.Add(logo);
             navTitle = new Label { Text = "Axiontune", Font = new Font(Ui.FontName, 13F, FontStyle.Bold), ForeColor = Ui.SidebarTitle, Location = new Point(54, 22), Size = new Size(150, 30), BackColor = Ui.Sidebar };
             nav.Controls.Add(navTitle);
-            string[] names = { "Mouse", "Keyboard", "Controller", "Monitor", "Network", "Input delay", "Apps", "Game settings", "App" };
-            string[] icons = { "\uE962", "\uE765", "\uE7FC", "\uE7F4", "\uE839", "\uE916", "\uE71D", "\uE990", "\uE713" };
+            string[] names = { "Mouse", "Keyboard", "Controller", "Monitor", "Network", "Input delay", "Apps", "Your PC", "Game settings", "App" };
+            string[] icons = { "\uE962", "\uE765", "\uE7FC", "\uE7F4", "\uE839", "\uE916", "\uE71D", "\uE9D9", "\uE990", "\uE713" };
             navButtons = new NavButton[names.Length];
             for (int i = 0; i < names.Length; i++)
             {
@@ -15763,10 +16104,10 @@ namespace MouseSettingsApp
         }
 
         // Sidebar groups: pages in each group are reached with the tabs along the top.
-        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 45, 16, 22, 19, 37, 14, 21, 17, 18, 15 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new[] { 28, 29, 41 }, new[] { 32, 43, 33 }, new[] { 46 }, new[] { 13, 39, 40, 26 } };   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
-        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", "Vibration", "Settings", "Polling test", "Calibrate", "Settings", "Key test", "Buttons", "Sticks", "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", "Lights", "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Controller", "Buttons", "Game settings" };
-        readonly int[] groupLast = { 0, 6, 44, 23, 27, 28, 32, 46, 13 };
-        static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC" };
+        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 45, 16, 22, 19, 37, 14, 21, 17, 18, 15 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new[] { 28, 29, 41 }, new[] { 32, 43, 33 }, new[] { 47 }, new[] { 46 }, new[] { 13, 39, 40, 26 } };   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
+        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", "Vibration", "Settings", "Polling test", "Calibrate", "Settings", "Key test", "Buttons", "Sticks", "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", "Lights", "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Controller", "Buttons", "Game settings", "Your PC" };
+        readonly int[] groupLast = { 0, 6, 44, 23, 27, 28, 32, 47, 46, 13 };
+        static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9" };
         Panel tabBar;
         int curPage = -1;
         Devices devs;
@@ -15961,7 +16302,7 @@ namespace MouseSettingsApp
         void BuildPages()
         {
             BuildTabBar();
-            pages = new Panel[47];
+            pages = new Panel[48];
             for (int i = 0; i < pages.Length; i++)
             {
                 pages[i] = new Panel { Bounds = new Rectangle(238, 56, 662, 582), Visible = false, BackColor = Ui.Page };
@@ -15996,6 +16337,7 @@ namespace MouseSettingsApp
             BuildDelayPage(pages[PageDelay]);
             BuildOptPage(pages[PageOpt]);
             BuildPcPage(pages[PagePc]);
+            BuildYourPcPage(pages[PageYourPc]);
             BuildAppConfPage(pages[PageAppConf]);
             BuildGsPage(pages[PageGs]);
             BuildGsBtnsPage(pages[PageGsBtns]);
@@ -16025,6 +16367,11 @@ namespace MouseSettingsApp
                 var sc = c as ScrollableControl;
                 if (sc != null && sc.AutoScroll)
                 {
+                    // Each scrolling list draws itself and everything in it as one picture (no piece-by-piece redraw while it moves).
+                    try { typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(sc, true, null); } catch { }
+                    var scc = (Control)sc;
+                    Action makeOne = () => { try { int ex = GetWindowLong(scc.Handle, -20); if ((ex & 0x02000000) == 0) SetWindowLong(scc.Handle, -20, ex | 0x02000000); } catch { } };
+                    if (scc.IsHandleCreated) makeOne(); else scc.HandleCreated += delegate { makeOne(); };
                     sc.Scroll += (s, e) => ((Control)s).Invalidate(true);
                     sc.MouseWheel += (s, e) => { var me = (Control)s; try { me.BeginInvoke((Action)(() => me.Invalidate(true))); } catch { } };
                 }
@@ -16664,7 +17011,10 @@ namespace MouseSettingsApp
             for (int i = 0; i < ocBtns.Length; i++)
             {
                 bool on = ready && PsOverclock.Rates[i] == (r.SetHz > 0 ? r.SetHz : 1000);
-                ocBtns[i].Enabled = ready && !ocBusy;
+                ocBtns[i].Enabled = !ocBusy;
+                bool tooFast = r.FileCapHz > 0 && PsOverclock.Rates[i] > r.FileCapHz;
+                int rh = PsOverclock.Rates[i];
+                ocBtns[i].Text = (rh == 1000 ? "1K Hz (Sony)" : (rh / 1000) + "K Hz") + (tooFast ? " *" : "");
                 ocBtns[i].BackColor = on ? Ui.Accent : Ui.ButtonBg;
                 ocBtns[i].ForeColor = on ? Color.White : Ui.ButtonText;
                 ocBtns[i].FlatAppearance.BorderColor = on ? Ui.Accent : Ui.ButtonBorder;
@@ -16677,7 +17027,7 @@ namespace MouseSettingsApp
             else if (!r.FilterOn)
                 ocInfo.Text = "The overclock driver is installed but not set on this controller. In its Setup.exe, tick \"Filter On Device\" for the controller and click Restart once.";
             else
-                ocInfo.Text = "Uses the overclock driver you installed. Windows asks for your OK, then the controller reconnects for a second. Run the test above to check it. Plug straight into the PC (no hub) for 4K and 8K.";
+                ocInfo.Text = (r.FileCapHz > 0 ? "Your installed driver supports up to " + r.FileCapHz + " Hz. A rate marked * needs a different build of the driver (Axiontune doesn't install drivers or change Windows security). " : "") + "Uses the overclock driver you installed. Windows asks for your OK, then the controller reconnects for a second. Run the test above to check it. Plug straight into the PC (no hub) for 4K and 8K.";
         }
 
         // Things that would interrupt a match (network restarts, a controller reconnecting) wait until the game is closed.
@@ -16695,6 +17045,9 @@ namespace MouseSettingsApp
             if (BlockedByGame("changing the polling rate makes the controller reconnect.")) return;
             if (!confirmed)
             {
+                string stop = null;
+                try { stop = PsOverclock.Check(hz); } catch { }
+                if (stop != null) { ocInfo.Text = stop; SetStatus("Polling rate not changed: " + stop); return; }
                 ShowConfirmBox("Set your controller's polling rate to " + hz + " Hz?",
                     "Windows will ask for your OK (it needs admin rights), then the controller reconnects for a second.",
                     "Set " + hz + " Hz", () => SetOverclock(hz, true));
@@ -16709,7 +17062,7 @@ namespace MouseSettingsApp
                 ocBusy = false;
                 RefreshOverclock();
                 if (err != null) { ocInfo.Text = err; SetStatus("Polling rate not changed: " + err); }
-                else { SetStatus("Controller polling rate set to " + hz + " Hz. Run the test to check it."); CheckDevicesSoon(); }
+                else { try { Store.PsRate = hz; } catch { } SetStatus("Controller polling rate set to " + hz + " Hz and saved. Run the test to check it."); CheckDevicesSoon(); }
             });
         }
 
@@ -18046,7 +18399,36 @@ namespace MouseSettingsApp
             if (trig > 0) psLive.Trigger = trig - 1;
             var pad = psLive;
             psFirmware = null;
-            RunInBackground(() => { try { pad.Send(); psFirmware = pad.FirmwareInfo(); } catch { } }, () => { RefreshPsPage(); });
+            RunInBackground(() => { try { pad.Send(); psFirmware = pad.FirmwareInfo(); } catch { } }, () => { RefreshPsPage(); PsReapplyRate(); });
+        }
+
+        // Puts the saved polling rate back (after a restart or when the controller is plugged in again), only when the installed
+        // driver can do it, Axiontune already has admin rights (no prompt) and no game is open. Tries once per rate and plug-in.
+        int psRateTried;
+        void PsReapplyRate()
+        {
+            int want = 0;
+            try { want = Store.PsRate; } catch { }
+            if (want <= 0 || ocBusy || psRateTried == want || !AdminStart.IsAdmin || GameNet.OpenGame() != null) return;
+            psRateTried = want;
+            string err = null; bool already = false;
+            ocBusy = true;
+            RunInBackground(() =>
+            {
+                try
+                {
+                    var r = PsOverclock.Read();
+                    if (r.SetHz == want || (want == 1000 && r.SetHz <= 0)) { already = true; return; }
+                    err = PsOverclock.Apply(want);
+                }
+                catch (Exception ex) { err = ex.Message; }
+            }, () =>
+            {
+                ocBusy = false;
+                if (!already && err == null) SetStatus("Controller polling rate put back to " + want + " Hz.");
+                try { RefreshOverclock(); } catch { }
+                if (err == null) psRateTried = 0;   // done: after the controller reconnects it checks again and finds it already set
+            });
         }
 
         // ---------------- Monitor: display settings, the monitor's own picture settings, and full-screen tests
@@ -21906,6 +22288,193 @@ namespace MouseSettingsApp
             pcFilling = false;
         }
 
+        // ---- Your PC: live hardware readings and installed drivers (read-only)
+        const int YpRows = 8;
+        Label[] ypVal = new Label[YpRows], ypName = new Label[YpRows]; Button[] ypShowBtns = new Button[5]; Button ypSpeedBtn; CardPanel ypLive, ypDrv;
+ UsageBar[] ypBar = new UsageBar[YpRows];
+        Label ypOther, ypVerdict; Panel ypDriverLines; Button ypPageBtn;
+        System.Windows.Forms.Timer ypTimer; bool ypBusy, ypDriversBusy, ypDriversDone;
+        string ypVendorUrl; int ypRowsH = 66; Button ypCopyBtn; YourPc.Live ypLast; string ypDriverText = "";
+
+        void BuildYourPcPage(Panel p)
+        {
+            AddTitle(p, "Your PC");
+            string[] names = { "Processor", "Processor temp", "Graphics card", "Graphics temp", "Graphics fan", "Graphics memory", "Memory", "System drive" };
+            var live = new CardPanel { Bounds = new Rectangle(0, 44, 662, 322), Title = "Live" };
+            ypLive = live;
+            p.Controls.Add(live);
+            for (int i = 0; i < YpRows; i++)
+            {
+                int y = 36 + i * 28;
+                ypName[i] = new Label { Text = names[i], Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(16, y), Size = new Size(140, 24), UseMnemonic = false };
+                live.Controls.Add(ypName[i]);
+                ypBar[i] = new UsageBar { Location = new Point(160, y + 5), Size = new Size(210, 14) };
+                live.Controls.Add(ypBar[i]);
+                ypVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(384, y), Size = new Size(268, 24), UseMnemonic = false, AutoEllipsis = true };
+                live.Controls.Add(ypVal[i]);
+            }
+            ypCopyBtn = Ui.MakeButton("Copy PC summary", new Rectangle(452, 290, 198, 30), false);
+            ypCopyBtn.Font = Ui.Small;
+            ypCopyBtn.Click += delegate { CopyPcSummary(); };
+            live.Controls.Add(ypCopyBtn);
+            ypOther = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 36 + YpRows * 28 + 2), Size = new Size(630, 22), UseMnemonic = false, AutoEllipsis = true };
+            live.Controls.Add(ypOther);
+            var drv = new CardPanel { Bounds = new Rectangle(0, 378, 662, 196), Title = "Drivers" };
+            p.Controls.Add(drv);
+            ypDrv = drv;
+            // The verdict and the button share the top line; the driver list below scrolls if it is long, so nothing is cut off.
+            ypVerdict = new Label { Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 36), Size = new Size(380, 38), UseMnemonic = false, Text = "Reading drivers..." };
+            drv.Controls.Add(ypVerdict);
+            ypDriverLines = new Panel { Location = new Point(12, 76), Size = new Size(638, 112), BackColor = Ui.Surface };   // no scrolling: the card grows to fit the rows
+            drv.Controls.Add(ypDriverLines);
+            ypPageBtn = Ui.MakeButton("Open graphics driver page", new Rectangle(404, 34, 246, 36), false);
+            ypPageBtn.Click += delegate { try { if (ypVendorUrl != null) Process.Start(new ProcessStartInfo(ypVendorUrl) { UseShellExecute = true }); } catch { } };
+            drv.Controls.Add(ypPageBtn);
+            // Customize: tap a part to show or hide it; the speed button cycles how often it refreshes. Saved.
+            string[] partNames = { "Processor", "Graphics", "Memory", "Drives", "Drivers" };
+            for (int i = 0; i < 5; i++)
+            {
+                int bit = i;
+                ypShowBtns[i] = Ui.MakeButton(partNames[i], new Rectangle(150 + i * 80, 4, 76, 30), false);
+                ypShowBtns[i].Font = Ui.Small;
+                ypShowBtns[i].Click += delegate { try { Store.YpHide = Store.YpHide ^ (1 << bit); } catch { } ApplyYpLayout(); };
+                p.Controls.Add(ypShowBtns[i]);
+            }
+            ypSpeedBtn = Ui.MakeButton("", new Rectangle(552, 4, 110, 30), false);
+            ypSpeedBtn.Font = Ui.Small;
+            ypSpeedBtn.Click += delegate { try { Store.YpSpeed = (Store.YpSpeed + 1) % 3; } catch { } ApplyYpLayout(); };
+            p.Controls.Add(ypSpeedBtn);
+            ypTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            ypTimer.Tick += delegate { if (curPage == PageYourPc && Visible && WindowState != FormWindowState.Minimized) RefreshYourPc(); };
+            ypTimer.Start();
+            ApplyYpLayout();
+        }
+
+        // Shows only the chosen parts and closes the gaps; sets the refresh speed.
+        void ApplyYpLayout()
+        {
+            int hide = 0, speed = 0;
+            try { hide = Store.YpHide; speed = Store.YpSpeed; } catch { }
+            int[][] groups = { new[] { 0, 1 }, new[] { 2, 3, 4, 5 }, new[] { 6 }, new[] { 7 } };
+            int y = 36;
+            for (int g = 0; g < groups.Length; g++)
+            {
+                bool show = (hide & (1 << g)) == 0;
+                foreach (int i in groups[g])
+                {
+                    ypName[i].Visible = ypBar[i].Visible = ypVal[i].Visible = show;
+                    if (show)
+                    {
+                        // Place() keeps the normal-size spot, so the window zoom still scales it (setting .Top would not).
+                        Place(ypName[i], new Rectangle(16, y, 140, 26)); Place(ypBar[i], new Rectangle(160, y + 6, 210, 14)); Place(ypVal[i], new Rectangle(384, y, 268, 26));
+                        y += 28;
+                    }
+                }
+            }
+            bool showDrives = (hide & 8) == 0;
+            ypOther.Visible = showDrives && ypOther.Text.Length > 0;
+            bool anyRows = y > 36;
+            Place(ypOther, new Rectangle(16, y + 4, 430, 24)); Place(ypCopyBtn, new Rectangle(452, y, 198, 30)); y += 36;
+            ypCopyBtn.Visible = anyRows;
+            ypLive.Visible = anyRows;
+            int liveH = y + 12;
+            Place(ypLive, new Rectangle(0, 44, 662, liveH));
+            bool showDrv = (hide & 16) == 0;
+            ypDrv.Visible = showDrv;
+            Place(ypDriverLines, new Rectangle(12, 78, 638, ypRowsH + 4));
+            Place(ypDrv, new Rectangle(0, ypLive.Visible ? 44 + liveH + 12 : 44, 662, 78 + ypRowsH + 4 + 14));
+            string[] partNames = { "Processor", "Graphics", "Memory", "Drives", "Drivers" };
+            for (int i = 0; i < 5; i++) { bool on = (hide & (1 << i)) == 0; StyleChoice(ypShowBtns[i], on); ypShowBtns[i].Text = (on ? "✓ " : "") + partNames[i]; }
+            ypSpeedBtn.Text = "Refresh: " + new[] { "1 s", "2 s", "5 s" }[speed];
+            ypTimer.Interval = new[] { 1000, 2000, 5000 }[speed];
+        }
+
+        // Puts this PC's parts, live readings and drivers on the clipboard as plain text (for a friend, a forum post or support).
+        void CopyPcSummary()
+        {
+            try
+            {
+                var s = GameAdvisor.ReadSetup(); var r = ypLast;
+                var sb = new StringBuilder();
+                sb.Append("Processor: " + s.Cpu + "  (" + s.Cores + " threads)\r\n");
+                sb.Append("Graphics card: " + s.Gpu + (s.VramMb > 0 ? "  (" + (s.VramMb / 1024.0).ToString("0.#") + " GB)" : "") + "\r\n");
+                sb.Append("Memory: " + s.RamGb + " GB\r\n");
+                sb.Append("Screen: " + s.Width + "x" + s.Height + " at " + s.Hz + " Hz\r\n");
+                if (r != null)
+                {
+                    sb.Append("Now: processor " + (r.Cpu < 0 ? "n/a" : Math.Round(r.Cpu) + "%") + ", graphics " + (r.Gpu < 0 ? "n/a" : Math.Round(r.Gpu) + "%") + ", memory " + (r.MemPct < 0 ? "n/a" : Math.Round(r.MemPct) + "%") + "\r\n");
+                    sb.Append("Temps: processor " + YpTemp(r.CpuTemp, "n/a") + ", graphics " + YpTemp(r.GpuTemp, "n/a") + "\r\n");
+                    if (r.DriveText.Length > 0) sb.Append("Drive: " + r.DriveText + "\r\n");
+                }
+                if (ypDriverText.Length > 0) sb.Append("Drivers:\r\n" + ypDriverText);
+                Clipboard.SetText(sb.ToString().TrimEnd());
+                SetStatus("PC summary copied. Paste it anywhere.");
+            }
+            catch { SetStatus("Couldn't copy right now. Try again."); }
+        }
+        static string YpTemp(double t, string none) { return double.IsNaN(t) ? none : Math.Round(t) + " °C"; }
+
+        void RefreshYourPc()
+        {
+            if (ypVal[0] == null) return;
+            if (!ypDriversDone && !ypDriversBusy)
+            {
+                ypDriversBusy = true;
+                List<YourPc.Driver> drivers = null;
+                RunInBackground(() => { try { drivers = YourPc.Drivers(); } catch { drivers = new List<YourPc.Driver>(); } }, () =>
+                {
+                    ypDriversBusy = false; ypDriversDone = true;
+                    string verdict = ""; ypVendorUrl = null;
+                    foreach (Control c in ypDriverLines.Controls.Cast<Control>().ToList()) c.Dispose();
+                    ypDriverLines.Controls.Clear();
+                    int ry = 0;
+                    foreach (var d in drivers)
+                    {
+                        string when = d.Date.Year > 1990 ? d.Date.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture) : "date unknown";
+                        ypDriverText += d.Kind + ": " + d.Name + " " + YourPc.FriendlyVersion(d) + " (" + when + ")\r\n";
+                        ypDriverLines.Controls.Add(new Label { Text = d.Kind + ": " + d.Name + "  -  " + YourPc.FriendlyVersion(d) + "  (" + when + ")", Font = Ui.Small, ForeColor = Ui.Text, Location = new Point(4, ry), Size = new Size(630, 24), UseMnemonic = false, AutoEllipsis = true });
+                        ry += 24;
+                        if (d.Kind == "Graphics" && ypVendorUrl == null)
+                        {
+                            string n = (d.Name + " " + d.Provider).ToLowerInvariant();
+                            if (n.Contains("nvidia")) ypVendorUrl = "https://www.nvidia.com/Download/index.aspx";
+                            else if (n.Contains("amd") || n.Contains("radeon") || n.Contains("advanced micro")) ypVendorUrl = "https://www.amd.com/en/support/download/drivers.html";
+                            else if (n.Contains("intel")) ypVendorUrl = "https://www.intel.com/content/www/us/en/download-center/home.html";
+                            if (d.Date.Year > 1990)
+                            {
+                                int days = (int)(DateTime.Now - d.Date).TotalDays;
+                                verdict = days > 180 ? "Your graphics driver is " + days / 30 + " months old. Check the vendor page for a newer one."
+                                                     : "Your graphics driver is recent (" + (days < 60 ? days + " days" : days / 30 + " months") + " old) ✓";
+                            }
+                        }
+                    }
+                    if (ry == 0) { ry = 24; ypDriverLines.Controls.Add(new Label { Text = "No drivers could be read on this PC.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(4, 0), Size = new Size(630, 24), UseMnemonic = false }); }
+                    ypRowsH = ry; ApplyYpLayout();
+                    ypVerdict.Text = verdict.Length > 0 ? verdict + "  Only reads your PC." : "Only reads your PC. Nothing is changed.";
+                    ypPageBtn.Enabled = ypVendorUrl != null;
+                });
+            }
+            if (ypBusy) return;
+            ypBusy = true;
+            YourPc.Live r = null;
+            RunInBackground(() => { try { r = YourPc.Read(); } catch { } }, () =>
+            {
+                ypBusy = false;
+                if (r == null) return;
+                Action<int, double, string> row = (i, pct, text) => { ypBar[i].Value = pct; ypVal[i].Text = text; ypVal[i].ForeColor = pct >= 0 || text.IndexOf("not available", StringComparison.Ordinal) < 0 ? Ui.Text : Ui.Muted; };
+                row(0, r.Cpu, r.Cpu < 0 ? "reading..." : Math.Round(r.Cpu) + "%");
+                row(1, -1, YpTemp(r.CpuTemp, "not shared by this PC's board"));
+                row(2, r.Gpu, r.Gpu < 0 ? "not available" : Math.Round(r.Gpu) + "%");
+                row(3, -1, YpTemp(r.GpuTemp, "not available (needs the maker's tool)"));
+                row(4, double.IsNaN(r.GpuFan) ? -1 : r.GpuFan, double.IsNaN(r.GpuFan) ? "not available" : Math.Round(r.GpuFan) + "%");
+                row(5, r.GpuMemPct, r.GpuMemPct < 0 ? "not available" : r.GpuMem);
+                row(6, r.MemPct, r.MemText);
+                row(7, r.DrivePct, r.DriveText);
+                ypOther.Text = r.OtherDrives; ypLast = r;
+                ypOther.Visible = (Store.YpHide & 8) == 0 && r.OtherDrives.Length > 0;
+            });
+        }
+
         // ---- App settings: other apps' own settings, set for gaming
         Label acInfo; Panel acList; Button acAllBtn, acUndoBtn, acCheckBtn;
         bool acBusy, acFilling;
@@ -23902,21 +24471,21 @@ namespace MouseSettingsApp
         void BuildAppPage(Panel p)
         {
             AddTitle(p, "App");
-            installInfo = new Label { Location = new Point(0, 46), Size = new Size(430, 50) };
-            adminBtn = Ui.MakeButton("Stop admin prompts", new Rectangle(442, 48, 208, 40), false);
+            installInfo = new Label { Location = new Point(0, 14), Size = new Size(430, 44) };
+            adminBtn = Ui.MakeButton("Stop admin prompts", new Rectangle(442, 14, 208, 40), false);
             adminBtn.Visible = false;
             adminBtn.Click += delegate { if (Store.AdminMode) AdminStartOff(); else AdminStartOn(); };
             p.Controls.Add(adminBtn);
-            installBtn = Ui.MakeButton("Install on this PC", new Rectangle(0, 100, 240, 46), true);
-            uninstallBtn = Ui.MakeButton("Remove from this PC", new Rectangle(254, 100, 240, 46), false);
+            installBtn = Ui.MakeButton("Install on this PC", new Rectangle(0, 66, 240, 46), true);
+            uninstallBtn = Ui.MakeButton("Remove from this PC", new Rectangle(254, 66, 240, 46), false);
             p.Controls.AddRange(new Control[] { installInfo, installBtn, uninstallBtn });
             installBtn.Click += delegate { DoInstall(); };
             uninstallBtn.Click += delegate { DoUninstall(); };
 
-            chkStartup = MakeToggle(p, "Start with Windows", StartupText, 172);
+            chkStartup = MakeToggle(p, "Start with Windows", StartupText, 128);
             startupDesc = p.Controls[p.Controls.Count - 1] as Label;   // MakeToggle adds the description last
-            chkTray = MakeToggle(p, "Keep running in the tray when I close the window", "Closing the window hides it next to the clock instead of quitting.", 222);
-            chkCount = MakeToggle(p, "Count me as an Axiontune user", "Adds 1 to an anonymous count, plus your gear's model names once. No id or settings are sent.", 272);
+            chkTray = MakeToggle(p, "Keep running in the tray when I close the window", "Closing the window hides it next to the clock instead of quitting.", 192);
+            chkCount = MakeToggle(p, "Count me as an Axiontune user", "Adds 1 to an anonymous count, plus your gear's model names once. No id or settings are sent.", 256);
             chkCount.Checked = !Store.CountOff;
             chkCount.CheckedChanged += delegate
             {
@@ -23937,44 +24506,51 @@ namespace MouseSettingsApp
             };
 
             // an optional username: only sent when you save one (the maker sees the list of names, nothing else about you)
-            p.Controls.Add(new Label { Text = "Username (optional)", Font = Ui.Bold, Location = new Point(0, 330), Size = new Size(170, 26), UseMnemonic = false });
-            userBox = new TextBox { Bounds = new Rectangle(172, 323, 180, 38), MaxLength = 16, Font = Ui.Base, BackColor = Ui.Input, ForeColor = Ui.Text, Text = Store.UserName };
+            p.Controls.Add(new Label { Text = "Username (optional)", Font = Ui.Bold, Location = new Point(0, 337), Size = new Size(170, 26), UseMnemonic = false });
+            userBox = new TextBox { Bounds = new Rectangle(172, 330, 180, 38), MaxLength = 16, Font = Ui.Base, BackColor = Ui.Input, ForeColor = Ui.Text, Text = Store.UserName };
             p.Controls.Add(Ui.Framed(userBox));
-            userBtn = Ui.MakeButton("Save name", new Rectangle(362, 323, 110, 38), false);
+            userBtn = Ui.MakeButton("Save name", new Rectangle(362, 330, 110, 38), false);
             userBtn.Click += delegate { SaveUserName(); };
             userBox.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SaveUserName(); } };
             p.Controls.Add(userBtn);
-            p.Controls.Add(new Label { Text = "Your name and gear model names go on the user list. Empty = none.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(482, 326), Size = new Size(180, 40), UseMnemonic = false });
-            p.Controls.Add(new Label { Text = "Light, dark, Galaxy, colors, corners, size and font are on the Look tab; moving backgrounds on Background.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 452), Size = new Size(662, 22), UseMnemonic = false });
+            p.Controls.Add(new Label { Text = "Your name and gear model names go on the user list. Empty = none.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(486, 331), Size = new Size(176, 40), UseMnemonic = false });
+            p.Controls.Add(new Label { Text = "Light, dark, Galaxy, colors, corners, size and font are on the Look tab; moving backgrounds on Background.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 436), Size = new Size(430, 40), UseMnemonic = false });
 
-            var quit = Ui.MakeButton("Quit Axiontune", new Rectangle(0, 380, 130, 34), false);
+            var quit = Ui.MakeButton("Quit Axiontune", new Rectangle(0, 392, 130, 34), false);
             quit.Click += delegate { QuitApp(); };
             p.Controls.Add(quit);
-            var backup = Ui.MakeButton("Back up settings...", new Rectangle(140, 380, 145, 34), false);
-            var restore = Ui.MakeButton("Restore backup...", new Rectangle(295, 380, 135, 34), false);
+            var restartBtn = Ui.MakeButton("Restart Axiontune", new Rectangle(0, 434, 130, 34), false);
+            restartBtn.Click += delegate { RestartAfterExit = true; QuitApp(); };
+            p.Controls.Add(restartBtn);
+            var backup =Ui.MakeButton("Back up settings...", new Rectangle(142, 392, 145, 34), false);
+            var restore = Ui.MakeButton("Restore backup...", new Rectangle(299, 392, 135, 34), false);
             backup.Click += delegate { BackupSettings(); };
             restore.Click += delegate { RestoreSettings(); };
             p.Controls.Add(backup); p.Controls.Add(restore);
-            appUpdateBtn = Ui.MakeButton("Check for updates", new Rectangle(442, 380, 208, 34), false);
+            appUpdateBtn = Ui.MakeButton("Check for updates", new Rectangle(442, 392, 208, 34), false);
             appUpdateBtn.Click += delegate { if (updateReady) { RestartAfterExit = true; QuitApp(); } else CheckUpdates(true); };
             p.Controls.Add(appUpdateBtn);
-            versionLabel = new Label { Text = "Version " + Updater.Version + (Updater.TestSource() != null ? "  (test copy)" : ""), Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(442, 420), Size = new Size(208, 24), UseMnemonic = false };
+            versionLabel = new Label { Text = "Version " + Updater.Version + (Updater.TestSource() != null ? "  (test copy)" : ""), Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(442, 434), Size = new Size(208, 24), UseMnemonic = false };
             p.Controls.Add(versionLabel);
-            publishBtn = Ui.MakeButton("Publish update", new Rectangle(508, 100, 142, 46), false);
+            // Maker-only section: its own card at the bottom, so it doesn't crowd the install buttons or the toggles
+            publishCard = new CardPanel { Bounds = new Rectangle(0, 484, 662, 94), Title = "Publishing", Visible = false };
+            p.Controls.Add(publishCard);
+            usersLabel = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 30), Size = new Size(630, 22), UseMnemonic = false, Visible = false };
+            publishCard.Controls.Add(usersLabel);
+            publishBtn = Ui.MakeButton("Publish update", new Rectangle(16, 54, 190, 32), false);
             publishBtn.Visible = false;
             publishBtn.Click += delegate { DoPublish(); };
-            p.Controls.Add(publishBtn);
-            usersLabel = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 148), Size = new Size(490, 22), UseMnemonic = false, AutoEllipsis = true, Visible = false };
-            p.Controls.Add(usersLabel);
-            communityBtn = Ui.MakeButton("What people use...", new Rectangle(500, 142, 150, 30), false);
+            publishCard.Controls.Add(publishBtn);
+            communityBtn = Ui.MakeButton("What people use...", new Rectangle(226, 54, 210, 32), false);
             communityBtn.Visible = false;
             communityBtn.Click += delegate { ShowCommunity(); };
-            p.Controls.Add(communityBtn);
+            publishCard.Controls.Add(communityBtn);
             BuildPublishPanel(p);
         }
 
         // ---------------- publishing (only on the PC that makes Axiontune)
         Button publishBtn;
+        Panel publishCard;
         bool publishing;
 
         static string PublishScript
@@ -24165,10 +24741,11 @@ namespace MouseSettingsApp
         void RefreshUsers()
         {
             if (usersLabel == null) return;
-            usersLabel.Visible = PublishScript != null;
-            if (communityBtn != null) communityBtn.Visible = usersLabel.Visible;
-            if (usersLabel.Visible && (DateTime.Now - liveChecked).TotalSeconds >= 30) RefreshLive();
-            if (!usersLabel.Visible || usersChecking || (DateTime.Now - usersChecked).TotalMinutes < 10) return;
+            bool maker = PublishScript != null;
+            usersLabel.Visible = maker;
+            if (communityBtn != null) communityBtn.Visible = maker;
+            if (maker && (DateTime.Now - liveChecked).TotalSeconds >= 30) RefreshLive();
+            if (!maker || usersChecking || (DateTime.Now - usersChecked).TotalMinutes < 10) return;
             usersChecking = true;
             string gh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "GitHub CLI\\gh.exe");
             string rel = null, views = null;
@@ -24212,8 +24789,10 @@ namespace MouseSettingsApp
         void RefreshPublishButton()
         {
             publishBtn.Visible = PublishScript != null;
+            bool maker = PublishScript != null;
+            if (publishCard != null) publishCard.Visible = maker;
             RefreshUsers();
-            if (!publishBtn.Visible || publishing || publishChecking) return;
+            if (!maker || publishing || publishChecking) return;
             string src = SourceVersion(), live = null;
             publishChecking = true;
             RunInBackground(() => { live = Updater.LiveVersion(); }, () =>
@@ -24237,7 +24816,7 @@ namespace MouseSettingsApp
 
         void BuildPublishPanel(Panel p)
         {
-            publishPanel = new Panel { Bounds = new Rectangle(0, 156, 662, 206), Visible = false, BorderStyle = BorderStyle.FixedSingle };
+            publishPanel = new Panel { Bounds = new Rectangle(0, 120, 662, 206), Visible = false, BorderStyle = BorderStyle.FixedSingle };
             publishTitle = new Label { Font = Ui.Bold, Location = new Point(16, 12), Size = new Size(626, 28), UseMnemonic = false };
             publishBody = new Label { Font = Ui.Small, Location = new Point(16, 44), Size = new Size(626, 100), UseMnemonic = false };
             publishGo = Ui.MakeButton("Send to everyone", new Rectangle(16, 150, 210, 40), true);
@@ -24371,6 +24950,14 @@ namespace MouseSettingsApp
                     SetStatus("Axiontune " + r.NewVersion + " is downloaded" + (string.IsNullOrEmpty(r.Notes) ? "" : " (" + r.Notes + ")") + ". Click \"Restart to update\" on the App page.");
                     // Tell the user: a bar on every page, and a Windows notice once per new version (click it to open Axiontune).
                     ShowUpdateBar(r.NewVersion, r.Notes);
+                    // A copy that follows a test folder (the one being worked on) restarts itself, so the new version shows without a click.
+                    // Never while a game is open.
+                    if (Updater.TestSource() != null)
+                    {
+                        var autoGo = new System.Windows.Forms.Timer { Interval = 4000 };
+                        autoGo.Tick += delegate { autoGo.Stop(); if (GameNet.OpenGame() == null) { RestartAfterExit = true; QuitApp(); } };
+                        autoGo.Start();
+                    }
                     if (r.NewVersion != updateTold)
                     {
                         updateTold = r.NewVersion;
@@ -24769,7 +25356,7 @@ namespace MouseSettingsApp
             int top = r.Top;
             if (tabBar != null && tabBar.Visible) top = Math.Min(top, tabBar.Top);
             float bottom = r.Bottom + 10 * z;
-            if (bottomBar != null) bottom = Math.Min(bottom, bottomBar.Top - 2 * z);
+            if (bottomBar != null) bottom = Math.Max(bottom, bottomBar.Top - 2 * z);   // the card runs down to just above the bottom bar
             return RectangleF.FromLTRB(r.Left - 16 * z, top - 14 * z, r.Right + 16 * z, bottom);
         }
 
@@ -25227,6 +25814,7 @@ namespace MouseSettingsApp
             if (index == PageNet && !netBusy) LoadNetwork();
             if (index == PageOpt) RefreshOpt();
             if (index == PagePc) RefreshPc();
+            if (index == PageYourPc) RefreshYourPc();
             if (index == PageAppConf) RefreshAppConf();
             if ((index == PageGs || index == PageGsBtns) && !gpBusy && !GpDirty()) GpLoad(gpSet != null ? gpProfile : 0);
             if (index == PageGames) RefreshGames();
@@ -25466,7 +26054,7 @@ namespace MouseSettingsApp
             {
                 Rectangle r;
                 if (!zoomBase.TryGetValue(c, out r)) { r = c.Bounds; zoomBase[c] = r; }
-                var z = Ui.Zr(r);
+                var z = NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r);
                 bool auto = c.AutoSize;
                 if (auto) { if (c.Location != z.Location) c.Location = z.Location; }
                 else if (c.Bounds != z) c.Bounds = z;
@@ -25474,11 +26062,18 @@ namespace MouseSettingsApp
             foreach (Control k in c.Controls) ZoomTree(k, false);
         }
 
+        // The sidebar and the tab bar keep their own width: only the pages stretch sideways.
+        bool NoStretch(Control c)
+        {
+            for (var p = c; p != null; p = p.Parent) if (p == navPanel || p == tabBar) return true;
+            return false;
+        }
+
         // For code that moves a control after it's built: give its normal-size place.
         void Place(Control c, Rectangle r)
         {
             zoomBase[c] = r;
-            c.Bounds = Ui.Zr(r);
+            c.Bounds = NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r);
         }
         void PlaceX(Control c, int x) { Rectangle r; if (!zoomBase.TryGetValue(c, out r)) r = c.Bounds; r.X = x; Place(c, r); }
         void PlaceX(Control c, int x, int y) { Rectangle r; if (!zoomBase.TryGetValue(c, out r)) r = c.Bounds; r.X = x; r.Y = y; Place(c, r); }
@@ -25572,14 +26167,22 @@ namespace MouseSettingsApp
             Rectangle nb;
             int navFull = layoutBase.TryGetValue(navPanel, out nb) ? nb.Width : navPanel.Width;
             int navZ = (int)Math.Round((navCompact ? navFull * NavCompactWidth / 210 : navFull) * z), navFullZ = (int)Math.Round(navFull * z);
+            if (!resizing)
+            {
+                // wide window: stretch the pages sideways to use most of the room beside the sidebar (never narrower than normal)
+                float avail = ClientSize.Width - (NavBar ? 0 : navZ);
+                float xs = Math.Max(1f, Math.Min(1.6f, avail * 0.94f / Math.Max(1f, (baseClient.Width - navFull) * z)));
+                xs = (float)Math.Round(xs, 2);
+                if (xs != Ui.XS) { Ui.XS = xs; rezoom = true; }
+            }
             // Content keeps its normal-size places (which start right of a full sidebar), moved into the space beside the sidebar.
-            int dx = (navRight ? 0 : navZ) - navFullZ + Math.Max(0, (int)(ClientSize.Width - navZ - (baseClient.Width - navFull) * z)) / 2;
-            int dy = Math.Max(0, (int)(ClientSize.Height - baseClient.Height * z)) / 4;   // a little above the middle
+            int dx = (navRight ? 0 : navZ) - navFullZ + Math.Max(0, (int)(ClientSize.Width - navZ - (baseClient.Width - navFull) * z * Ui.XS)) / 2;
+            int dy = Math.Max(0, (int)(ClientSize.Height - baseClient.Height * z)) / 2;   // in the middle
             int barZ = (int)Math.Round(NavBarHeight * z);
             if (NavBar)
             {
                 // bar across the top or bottom: the page is centered across the whole width, above or below it
-                dx = -navFullZ + Math.Max(0, (int)(ClientSize.Width - (baseClient.Width - navFull) * z)) / 2;
+                dx = -navFullZ + Math.Max(0, (int)(ClientSize.Width - (baseClient.Width - navFull) * z * Ui.XS)) / 2;
                 dy = (navSide == 2 ? barZ : 0) + Math.Max(0, (int)(ClientSize.Height - barZ - baseClient.Height * z)) / 4;
             }
             SuspendLayout();
@@ -25592,6 +26195,8 @@ namespace MouseSettingsApp
                     if (!layoutBase.TryGetValue(c, out r)) { r = c.Bounds; layoutBase[c] = r; }   // added later, placed for the normal size
                     if (!zoomHooked.Contains(c) || rezoom) ZoomTree(c, true);
                     var zr = Ui.Zr(r);
+                    if (c != navPanel) { zr = Ui.ZrX(new Rectangle(r.X - navFull, r.Y, r.Width, r.Height)); zr.X += navFullZ; }   // beside the sidebar: stretched sideways
+                    if (c == tabBar) { var plain = Ui.Zr(new Rectangle(r.X - navFull, r.Y, r.Width, r.Height)); plain.X = zr.X + (zr.Width - plain.Width) / 2; zr = plain; }   // the tab bar stays centered, not stretched
                     if (c == navPanel && NavBar) c.Bounds = new Rectangle(0, navSide == 2 ? 0 : ClientSize.Height - barZ, ClientSize.Width, barZ);
                     else if (c == navPanel) c.Bounds = new Rectangle(navRight ? ClientSize.Width - navZ : 0, zr.Y, navZ, ClientSize.Height - zr.Y);
                     else c.Bounds = new Rectangle(zr.X + dx, zr.Y + dy, zr.Width, zr.Height);
@@ -27768,8 +28373,8 @@ namespace MouseSettingsApp
             // Installed: "Check for updates" takes the install button's place. Not installed: Install, and the check goes to the bottom.
             installBtn.Visible = !inst;
             installBtn.Text = "Install on this PC";
-            if (inst) { Place(appUpdateBtn, new Rectangle(0, 100, 240, 46)); PlaceX(versionLabel, 442, 552); }
-            else { Place(appUpdateBtn, new Rectangle(442, 544, 208, 34)); PlaceX(versionLabel, 442, 520); }
+            if (inst) { Place(appUpdateBtn, new Rectangle(0, 66, 240, 46)); PlaceX(versionLabel, 442, 434); }
+            else { Place(appUpdateBtn, new Rectangle(442, 392, 208, 34)); PlaceX(versionLabel, 442, 434); }
             uninstallBtn.Enabled = inst;
             chkStartup.Enabled = inst;
             if (startupDesc != null) startupDesc.Text = StartupText + (inst ? "" : " (Install first.)");
@@ -27954,9 +28559,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.20";
+        public const string Version = "2.0.42";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Layout: the sidebar can now go on the top or bottom of the window too, as a bar (names when there is room, icons otherwise).\n\nNew backgrounds: Retro grid, Rain, Waves and Bokeh, plus a Color row (App color, Rainbow, Ice, Fire, Toxic, Mono) for every background. Picture, GIF and Wallpaper Engine backgrounds are gone. Fixed: settings could get wiped and not save; the user count counted the same PC several times; with many tabs the last ones (like More on Mouse) ran off the bar. New on Network: Watch my ping, and Optimize my PC makes a restore point first.\n\nEverything is called Axiontune now: your settings move from the old MouseSettingsApp folder to an Axiontune folder by themselves. The Game sound tab is gone.\n\nBattery levels for every device that reports one: Logitech mice and keyboards, wireless Razer and Corsair mice, GameSir, PlayStation, Switch and Xbox controllers, and Bluetooth devices like headsets. They show next to each device in the sidebar and in the tray icon's right-click menu, and you get a warning when one runs low. GameSir Buttons, rebuilt like GameSir Connect: Map to any controller button, stick direction, keyboard key, mouse button or number-pad key, up to 3 at once (like Ctrl+K), turbo in Hz, and Disabled to switch a button off, on every GameSir controller Axiontune supports (Tarantula CE, G7 Pro 8K, G7 Pro S, K2 8K, X7). Fixed: button changes didn't always save to the controller. You can now save while a game is open (the controller drops out for about a second). Stick bit depth (12 to 8 bit) is back on the Controller page.\n\nNew tabs in Input delay: Whole PC (a check-up of memory, drive space, junk files and startup apps, Clean junk files, and one Optimize my PC button), and Game sound (Axiontune's own footsteps tune for Call of Duty). Optimization has four whole-PC game settings when Axiontune runs as admin: GPU scheduling, games get the CPU first, game priority in Windows' scheduler and no network throttling. New App settings tab (in Apps) sets Discord and Wallpaper Engine for gaming. The App tab can give you a username. Fixed: Test settings on Network now really tries the hidden adapter settings. Cleaned up: pointer precision and the Sticky Keys shortcut are only on the Mouse and Keyboard tabs now, and Startup apps lives on Whole PC.\n\nMoving backgrounds are about 5 times lighter, so the window stays smooth, and the Background tab can use your Wallpaper Engine wallpapers: video wallpapers play their real video in full quality, scenes play their preview. Your own videos (.mp4) work as a background too, and Picture blur takes any picture or video from clear to blurry.\n\nGearDeck is now Axiontune, with a whole new look: a galaxy logo, every page on a raised card with Axiontune's glowing cut corner, a deeper window and sidebar, and a slanted marker on the section you're in. Buttons, tabs, switches, sliders, drop-downs, menus and tips are redone to match, with lit accent colors and the same cut corner. Your settings stay; the app, its shortcuts and its Windows tasks move to the new name by themselves (pin it to the taskbar again if you had it pinned).\n\nA new Look tab (in App) to pick Light, Dark, Galaxy or Match Windows, the app color, square or round corners, the app size (90% to 130%) and a Clean or Gamer font.\n\nNew Background tab (in App): a moving background behind the sidebar or the whole window - Starfield, Galaxy, Nebula, Aurora, Fireflies, or your own picture or GIF - with speed and strength. It pauses while a game is open and when Axiontune is minimized or in the background, so it never costs you frames.\n\nCalibrate, rebuilt: it now checks your sticks and triggers first (drift, shake, how round the edge is, how far they reach), calibrates, then checks again and shows before and after side by side with the game deadzone to use. PlayStation controllers only save into the controller after you see it came out better. Other controllers get the check and advice. Mouse: on newer Logitech mice (PRO X 2, Superlight 2) the DPI and polling rate you pick are now saved in the mouse itself, so they stay when it's switched off or used on another PC. Fixed: after the mouse was switched off, Axiontune put the polling rate back but left the DPI wrong for up to a minute. Monitor menu: an ASUS monitor's own settings now show ASUS's names (Trace Free, Crosshair, Shadow Boost, Blue light filter, ELMB and more) instead of \"Monitor-only E0\". Fixed: the HDR switch couldn't turn HDR off on displays where Windows' Automatic color management is on (Axiontune took that for HDR). It now reads and switches HDR on its own.\n\nMonitor: a new Auto switch next to Best settings keeps every display at its fastest refresh rate by itself, for example when a driver update or a game leaves it at 60 Hz (never while a game is open; picking a slower rate by hand turns it off). The sidebar now follows Axiontune when you move it to another display.\n\nMonitor tests: a Stuck pixel fixer (a fast flashing square you drag onto a stuck pixel) and a new Motion & overdrive test. Boxes glide across gray bands one step per screen refresh, so you can see smearing (turn overdrive up) or halos (turn it down), and it counts skipped frames.\n\nMonitor: the HDR box says how bright your monitor gets in HDR (from the monitor itself) and whether games look better with HDR on or off. Best settings now turns HDR off by itself on monitors too dim for it, and warns when the cable or port keeps the monitor below its top refresh rate.\n\nMonitor: a Connection box shows the cable (DisplayPort, HDMI, USB-C), the color depth and format, and which graphics chip the display is plugged into. It warns when a display is plugged into the motherboard instead of the graphics card, or when colors are squeezed (4:2:2 / 4:2:0), which makes text soft. The top line shows the monitor's variable refresh range (FreeSync / G-SYNC Compatible) and the FPS cap that keeps games inside it.\n\nNo more Windows admin prompts: Stop admin prompts on the App page moves Axiontune to Program Files (only admins can change it there) and starts it as admin through a Windows task, so changing settings doesn't ask each time. Windows asks once to set it up, and you can turn it off again.\n\nWith Smart App Control on, Axiontune no longer tries to start GearDeck.exe (Windows blocks it), so no more \"Part of this app has been blocked\" notifications.\n\nWhen Windows (Smart App Control) won't start GearDeck.exe, Axiontune now works fully inside PowerShell: no Terminal window, it opens without the long wait, and testing network settings works too.\n\nNetwork: a Lag test tab. It checks your ping at rest and while your connection is busy (bufferbloat), grades it, and says how to fix it on your router. If uploads make your ping jump, one click keeps this PC's uploads under your line speed.\n\nNetwork adapters: a cable health check (errors mean a bad cable), and Windows is kept from switching an adapter off to save power. Wi-Fi Throughput Booster now off (it holds up other traffic) and 5 GHz preferred; transmit buffers back to the driver's size so game packets don't wait behind uploads; receive coalescing off where the driver offers it; jumbo packets kept off on cable; a note when a cable adapter connects slower than it can.\n\nInput delay: your mouse, keyboard and controller each say if they're in the best USB port, one wired straight to the CPU. The labels update by themselves when you move a cable.\n\nDualSense Edge: stick curves, stick deadzones and trigger ranges for each profile on the Buttons tab, like Sony's PlayStation Accessories app. GameSir G7 Pro 8K and K2 8K: turbo, toggle, macros on all 4 back buttons, hair triggers and curves; lights on the G7 Pro 8K.\n\nMore GameSir settings for the Tarantula CE, at the bottom of the tabs they belong to: turbo, toggle and macros on Buttons; hair triggers, response curves, stick path and left stick as d-pad on Sticks; switching profiles and gyro on Settings; the controller lights on Lights.\n\nSmall fixes: the user count checks less often, and the Lights tabs read every lighting device fully.\n\nLive user count: Axiontune adds 1 to an anonymous count every few minutes (no name, id or settings), and the maker sees how many use it now, today and in all. Turn it off with Count me on the App tab.\n\nPublishing makes the Axiontune.zip download again, and says so when the update itself went out.\n\nNew Lights tabs for Mouse, Keyboard and Controller: Axiontune drives the lights itself, no Windows Dynamic Lighting or brand app. Off, Solid, Breathing, Rainbow and Wave, with brightness, speed and color. Works with Razer and Logitech G (saved in the device), GravaStar keyboards, PlayStation controllers by USB, and any device with the standard HID lighting protocol. Same on every device in one click.\n\nNew DNS tab (Network): Axiontune times real lookups for gaming sites to Cloudflare, Google, Quad9, OpenDNS and your current DNS from your PC and connection, and sets the fastest with one click (IPv6 too when your internet has it). Put back my old DNS undoes it.\n\nNew Streaming tab (in Apps): finds the best streaming settings for your PC and internet, and which streaming app you use (OBS Studio, Streamlabs, XSplit, PRISM, Meld or TikTok LIVE Studio: the open one, or the one used last). It reads your graphics card (NVIDIA, AMD or Intel encoder, AV1 or not), processor, memory and screen, tests your upload and download, and works out the encoder, resolution, frame rate and bitrate for Twitch, YouTube or Kick. It tests your internet by itself (then once a week) and sets the best ones in OBS for you, as soon as OBS is closed (your stream key and account are left alone). Undo puts your old OBS settings back.\n\nApps: the list now only shows the browsers and game launchers you have (Axiontune finds them in Windows' list of installed programs and their usual folders), and it knows more of them: the Xbox app, Minecraft Launcher, GOG GALAXY and Vivaldi. Apps: fixed Gaming, Normal use and Auto doing nothing when Axiontune had started in Gaming or Auto. Apps: Gaming now also changes your browsers' own settings (Opera GX, Chrome, Edge, Brave): hardware acceleration off so the graphics card stays with your game, no preloading pages, not running once closed, and in Opera GX the GX Control RAM (4 GB) and CPU limits on. Axiontune only changes them while the browser is closed, and Normal use puts back what it changed.\n\nNew Apps section: your browsers, game launchers and Discord, with a Normal use / Gaming / Auto switch. Gaming puts them in Windows efficiency mode so your game gets the CPU (browsers also get a lower priority; launchers keep theirs so your game isn't slowed), Normal use gives them their speed back, and Auto does it only while a game is open. Call of Duty 2025 (cod25-cod.exe) is now recognised as a game.\n\nMore GravaStar mice: DPI and polling rate now work on the GravaStar S1, S1 Pro and R1 too (by cable or their receiver), next to the Mercury M1, M2, X, X Air and X Pro.\n\nSmoother loading: pages draw all at once instead of box by box, and the Monitor menu puts fresh values into its rows instead of rebuilding them.\n\nMonitor menu: much faster. Best settings sends every value at once and checks them together, waits only until the monitor is ready after its reset (not a fixed 4 seconds), and does all your monitors at the same time. The menu shows right away (Axiontune reads it in the background when it opens) and refreshes the values while you look.\n\nMonitor: faster. Axiontune now notices display changes the moment they happen (even before you open the Monitor page), remembers each display's list of modes instead of asking Windows again every time, switches several displays in one go with Best settings, and sends brightness and other monitor-menu changes sooner.\n\nSpacing: every page sits lower under the tabs, with more room at the top, the sliders on Mouse, Keyboard and Vibration have more room between them, and the DualSense Edge button tiles have gaps and no longer cut off their text.\n\nController pictures: the PlayStation and Xbox buttons and the D-pad arrows are now drawn as even, centered shapes, with more room between all the buttons.\n\nNew Game profiles (Network): pick your games - Call of Duty (Modern Warfare 4, Warzone), Battlefield 6, VALORANT, Counter-Strike 2 and more - and Windows gives their internet traffic top priority whenever the game is open, from the moment your PC turns on. The page shows which game is open right now.\n\nSafe to keep open while you play: Axiontune never touches a game (no added input, no hooks, nothing read from a game), and while a game is open it waits with anything that would interrupt a match - network tests and changes, saving to the controller, changing the controller polling rate - and the Input delay meter stops reading the controller.\n\nNew Optimization tab (next to Input delay): the Windows settings that make games run smoother in one place - Game Mode, Game Bar recording, the controller button that opens Game Bar, optimizations and variable refresh rate for windowed games, the high performance power plan, USB selective suspend, PCI Express power saving, pointer precision, the Sticky Keys pop-ups, Windows tips, animation and transparency effects. Plus shortcuts to graphics settings and startup apps. Each shows whether it is best for games; Best for games sets them all, Undo puts back what you had.\n\nNew Input delay section: turn on \"Check input delay\" and Axiontune shows, live, how much delay your mouse, keyboard, controller and display add (from their real polling and refresh rates) and your ping and jitter to your router and the internet. Turn it off and nothing is measured. Network: new Test settings button tries every setting Axiontune tunes on the adapter you're using (interrupt moderation, flow control, buffers and more; power saving, checksum and large send offloads are tried as groups so it takes a couple of minutes), measures your router ping for each, and keeps the fastest, or Axiontune's pick when it's just as fast (one Windows OK, Stop any time, Undo puts it back). GameSir Buttons: it now says clearly which profile the controller is using (changes to another profile do nothing until you switch), and offers to put your buttons on that profile too. Tarantula CE: every button can now be changed, including C1-C4 and T1-T3. Fixes: GameSir profile buttons and the screen test cards no longer cut their text off, and Start with Windows only says \"Install first\" when Axiontune isn't installed. Updates: the safety check no longer gets blocked by Smart App Control, which made a new version look like \"you have the newest version\".\n\nNew Network section: Axiontune finds every Ethernet and Wi-Fi adapter in your PC and, with one click (Test settings), sets it for low ping using what that adapter's own driver offers (power saving off, bigger buffers and more), then tests the settings that change ping and keeps the fastest. Untick any setting you don't want changed (Axiontune remembers). Undo puts everything back, and Windows defaults sets them to what the adapter's driver starts with. No more pop-up windows: Axiontune asks in the bottom bar with a Confirm button instead. New Layout tab next to App: put the sidebar on the left or right, make it compact (icons only), hide sections you don't use, and pick which section Axiontune opens on. Fix: with a Razer mouse plugged in, the Keyboard section could show the mouse's name (like a Huntsman Mini showing as Viper V3 Pro): Axiontune now reads each device's name and tells keyboards from mice. More GravaStar gear: every GravaStar magnetic keyboard (Mercury V60, V60 Pro, V75, V75 Pro, V75 Lite and newer) gets polling rate, key response, the key travel test and lights; GravaStar Mercury M1, M2, X, X Air and X Pro mice get DPI and polling rate.\n\nGameSir G7 Pro 8K: Jitter/Smooth (GameSir's stick filtering) on the Sticks tab. Pick the left or right stick and set it from -10 (Jitter: adds tiny shakes that set off aim assist in some games) to +10 (Smooth), then Save to controller. Fixes: if something unexpected goes wrong, Axiontune keeps running and tells you instead of closing; monitors with an unusual settings list no longer leave the Monitor menu empty; Name settings no longer closes the app if the monitor turns off while it watches. Auto switch and Profiles have been removed (your settings save by themselves); Back up settings and Restore backup are now at the bottom of the App page.\n\nMonitor: a new Identify button shows a big number and the name on each screen, so you know which display is which (click one to pick it). Monitor menu: finds settings your monitor answers but leaves off its list (like black levels and sound on many monitors), tests each one once and only shows the ones that really change (some are locked in modes like FPS: switch to User mode and press Read again to test them again). Settings that move in steps (like sharpness in 10s) or jump to the nearest preset now show what the monitor picked instead of saying it was ignored. Undo best no longer switches some monitors to User color mode.\n\nMonitor menu: Name settings learns what your monitor's own settings are called (change one with the monitor's buttons and Axiontune finds it), more of the monitor's settings show up, the menu loads much more reliably, and Best settings now uses what the most-viewed monitor settings videos on YouTube recommend, on every monitor at once (brightness 30, factory contrast and colors, 6500 K, neutral sharpness and color, sharpest resolution and fastest refresh rate, with Undo), and tells you when an overclock setting in the monitor is off. For the 59 monitors TFTCentral has tested, an Expert guide button opens their best settings guide for it.\n\nNew Monitor menu tab: change the settings in your monitor's own menu from Axiontune, like picture mode, color temperature, input, black levels, color tuning and settings only your monitor has. Axiontune asks each monitor what it offers, so it works with any monitor that has DDC/CI on. Best settings picks accurate, neutral colors from what your monitor offers, plus the sharpest resolution and fastest refresh rate, with Undo. Changes are saved in the monitor so they stay after it turns off.\n\nNew Monitor page: Best settings puts every display at its sharpest resolution and fastest refresh rate in one click. You can also change resolution, refresh rate, orientation, main display and HDR (anything that could black out the screen goes back by itself unless you keep it), the monitor's own brightness, contrast, sharpness, volume and color, and full-screen tests for dead pixels, glow, banding, black and white levels, and sharpness.\n\nMake the window bigger (or maximize it) and everything inside grows with it: text, buttons, pictures and the sidebar.\n\nNew look: tabs with icons in one rounded bar, and green dots in the sidebar for what's connected.\n\nController test: the sticks leave a trail, a range test shows how round each stick's reach is, and stick health tiles show drift, noise, the deadzone to use, roundness and reach. Each drift check is saved so you can see if a stick gets worse.\n\nGameSir: a new Sticks tab. Pick a stick or trigger, then set its center deadzone, where full input is reached, and its lowest and highest output with sliders, exact numbers or quick picks, and watch the graph change. Use drift check sets the deadzone from your last drift test. Stick bit depth (12 down to 8 bit) is on the controller Settings tab.";
+        public const string WhatsNew = "Controller polling rate: 4000 Hz now works with the 2KHz-4KHz driver you installed, with no star on the 4K button. Pick a rate and it is saved and re-applied when you plug the controller in.";
         // Where updates come from; options.txt "updateurl" overrides it.
         public const string DefaultFeed = "https://raw.githubusercontent.com/zythe27/GearDeck/main/";
         // The app's files in the update place and the maker's folder: the Axiontune names (every copy before 1.8.81 looks
@@ -28818,6 +29423,15 @@ namespace MouseSettingsApp
         class MEMSTATUS { public uint dwLength = 64, dwMemoryLoad; public ulong total, avail, pf, pfAvail, virt, virtAvail, ext; }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MEMSTATUS m);
 
+        // A dedicated card (not the processor's built-in graphics): the one to rate.
+        public static bool IsDiscrete(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            if (n.Contains("nvidia") || n.Contains("geforce") || n.Contains("quadro") || n.Contains("rtx") || n.Contains("gtx")) return true;
+            if (n.Contains("intel")) return n.Contains("arc");
+            return Regex.IsMatch(n, @"\brx\b|radeon pro|radeon vii");
+        }
+
         public static Setup ReadSetup()
         {
             var s = new Setup();
@@ -28839,7 +29453,8 @@ namespace MouseSettingsApp
                                 if (q is long) mem = (long)q; else if (q is byte[] && ((byte[])q).Length >= 8) mem = BitConverter.ToInt64((byte[])q, 0);
                                 else if (d is int) mem = (uint)(int)d; else if (d is byte[] && ((byte[])d).Length >= 4) mem = BitConverter.ToUInt32((byte[])d, 0);
                                 long mb = mem / (1024 * 1024);
-                                if (s.Gpu.StartsWith("Unknown") || mb > s.VramMb) { s.Gpu = name.Trim(); s.VramMb = mb; }
+                                bool disc = IsDiscrete(name), haveDisc = !s.Gpu.StartsWith("Unknown") && IsDiscrete(s.Gpu);
+                                if (s.Gpu.StartsWith("Unknown") || (disc && !haveDisc) || (disc == haveDisc && mb > s.VramMb)) { s.Gpu = name.Trim(); s.VramMb = mb; }
                             }
                         }
             }
@@ -29071,7 +29686,17 @@ namespace MouseSettingsApp
                 }
                 catch { }
                 add("Rust", newest(libs.Select(l => Path.Combine(l, @"steamapps\common\Rust\cfg\client.cfg"))));
+                // older Source games keep the same video.txt in their own folder
+                foreach (var sg in new[] { new[] { "Team Fortress 2", "Team Fortress 2", "tf" }, new[] { "Garry's Mod", "GarrysMod", "garrysmod" }, new[] { "Left 4 Dead 2", "Left 4 Dead 2", "left4dead2" }, new[] { "Counter-Strike: Global Offensive", "Counter-Strike Global Offensive", "csgo" } })
+                    add(sg[0], newest(libs.Select(l => Path.Combine(l, @"steamapps\common\" + sg[1] + @"\" + sg[2] + @"\cfg\video.txt"))));
             }
+            add("Skyrim Special Edition", Path.Combine(docs, @"My Games\Skyrim Special Edition\SkyrimPrefs.ini"));
+            add("Skyrim", Path.Combine(docs, @"My Games\Skyrim\SkyrimPrefs.ini"));
+            add("Fallout 4", Path.Combine(docs, @"My Games\Fallout4\Fallout4Prefs.ini"));
+            add("The Witcher 3", Path.Combine(docs, @"The Witcher 3\user.settings"));
+            add("Path of Exile", Path.Combine(docs, @"My Games\Path of Exile\production_Config.ini"));
+            add("Path of Exile 2", Path.Combine(docs, @"My Games\Path of Exile 2\production_Config.ini"));
+            add("Escape from Tarkov", Path.Combine(docs, @"Escape From Tarkov\Settings\Graphics.ini"));
             add("Apex Legends", Path.Combine(home, @"Saved Games\Respawn\Apex\local\videoconfig.txt"));
             add("Rocket League", Path.Combine(docs, @"My Games\Rocket League\TAGame\Config\TASystemSettings.ini"));
             add("Overwatch", Path.Combine(docs, @"Overwatch\Settings\Settings_v0.ini"));
@@ -29260,6 +29885,26 @@ namespace MouseSettingsApp
                 add("WorldMotionBlur", "Off|false"); add("WeaponMotionBlur", "Off|false"); add("FilmGrain", "0");
                 add("DisplayMode", "Fullscreen|Fullscreen Exclusive");
             }
+            else if (f == "skyrimprefs.ini" || f == "fallout4prefs.ini")
+            {
+                kind = 2;   // Bethesda: iPresentInterval 0 = v-sync off
+                add("iPresentInterval", "0"); add("bFull Screen", "1");
+            }
+            else if (f == "user.settings")
+            {
+                kind = 2;   // The Witcher 3
+                add("Vsync", "false"); add("MotionBlur", "false"); add("ChromaticAberration", "false");
+            }
+            else if (f == "production_config.ini")
+            {
+                kind = 2;   // Path of Exile 1 and 2
+                add("vsync", "false");
+            }
+            else if (f == "graphics.ini")
+            {
+                kind = 7;   // Escape from Tarkov (json)
+                add("VSync", "false|0"); add("MotionBlur", "false|0");
+            }
             else if (f == "client.cfg")
             {
                 kind = 6;   // Rust
@@ -29352,6 +29997,13 @@ namespace MouseSettingsApp
             else if (g.Contains("rust")) { t.Add("Graphics quality: " + new[] { "1", "2", "3", "4" }[s.Tier]); t.Add("Grass displacement and shadows: Off"); }
             else if (g.Contains("battlefield")) { t.Add("Future frame rendering: On"); t.Add("Terrain and mesh quality: Low"); }
             else if (g.Contains("deadlock") || g.Contains("dota")) { t.Add("Boost player contrast / Low latency: On"); }
+            else if (g.Contains("dota 2")) { t.Add("Rendering API: Vulkan or DirectX 11, whichever runs smoother"); t.Add("Game screen render quality: " + new[] { "Low", "Medium", "High", "High" }[s.Tier]); t.Add("Vertical sync: Off"); }
+            else if (g.Contains("rocket league")) { t.Add("Render quality: " + new[] { "Performance", "Quality", "High Quality", "High Quality" }[s.Tier]); t.Add("Frame rate cap: " + (s.Hz > 1 ? s.Hz + " or higher" : "Uncapped")); t.Add("Bloom and ambient occlusion: Off"); }
+            else if (g.Contains("pubg")) { t.Add("Anti-aliasing: Medium; Post-processing: Very Low"); t.Add("Shadows and effects: Low"); t.Add("Foliage: Very Low (it also makes players easier to see)"); }
+            else if (g.Contains("marvel rivals")) { t.Add("Graphics preset: " + new[] { "Low", "Medium", "High", "High" }[s.Tier]); t.Add("Frame generation: Off (it adds delay)"); t.Add("Reduce latency: On if you have it"); }
+            else if (g.Contains("dead by daylight")) { t.Add("Frame rate limit: your screen's refresh rate"); t.Add("Shadow and post-process quality: Low"); }
+            else if (g.Contains("helldivers")) { t.Add("Upscaling: on, Quality mode, if your card is mid-range"); t.Add("Shadows and volumetric fog: Low"); }
+            else if (g.Contains("tarkov")) { t.Add("Texture quality: " + (s.VramMb >= 8000 ? "High" : "Medium")); t.Add("Shadows and grass shadows: Low"); t.Add("Turn off Z-blur and chromatic aberration"); }
             else if (g.Contains("forza")) { t.Add("These are racing settings: you can raise shadows and effects one step"); }
             return string.Concat(t.Select(x => "  " + x + "\r\n"));
         }
@@ -29467,7 +30119,7 @@ namespace MouseSettingsApp
             if (IsDisposed) return;
             setup.Text = s.Gpu + (s.VramMb > 0 ? " (" + Math.Round(s.VramMb / 1024.0) + " GB)" : "") + "  ·  " + s.Cpu + " (" + s.Cores + " threads)" +
                          "\r\n" + (s.RamGb > 0 ? s.RamGb + " GB memory  ·  " : "") + (s.Width > 0 ? s.Width + "×" + s.Height + (s.Hz > 1 ? " at " + s.Hz + " Hz" : "") : "") +
-                         "\r\nYour PC: " + s.TierName + "  ·  " + games.Count + " game" + (games.Count == 1 ? "" : "s") + " found, " + configs.Count + " Axiontune can set for you (Unreal Engine games). The rest get the settings to pick in the game's menu.";
+                         "\r\nYour PC: " + s.TierName + "  ·  " + games.Count + " game" + (games.Count == 1 ? "" : "s") + " found, " + configs.Count + " Axiontune can set for you. The rest get the settings to pick in the game's menu.";
             pick.Items.Clear();
             pick.Items.Add("Any game (general settings)");
             if (embedded)
