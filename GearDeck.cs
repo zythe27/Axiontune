@@ -8720,6 +8720,84 @@ namespace MouseSettingsApp
             return null;
         }
 
+        // ---- In-app driver setup. Axiontune does not contain the driver: it finds the package you downloaded
+        // from Battle Beaver (or a file you pick), only accepts a Microsoft-signed build, makes a restore point
+        // and a backup of the current driver first, and can put that backup back. No Windows security setting is touched.
+        public static string BackupFile { get { string d = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Axiontune-driver-backup"); string old = System.IO.Path.Combine(d, "hidusbf.sys.1KHz-backup"); return File.Exists(old) ? old : System.IO.Path.Combine(d, "hidusbf.sys.original"); } }
+        public static bool HasBackup { get { return File.Exists(BackupFile); } }
+
+        public static string FindPackage()
+        {
+            string best = null; int bestScore = -1;
+            foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + @"\Downloads", Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
+            {
+                try
+                {
+                    foreach (var d in Directory.GetDirectories(root, "hidusbf*", SearchOption.TopDirectoryOnly))
+                        foreach (var file in Directory.GetFiles(d, "hidusbf.sys", SearchOption.AllDirectories))
+                        {
+                            string lp = file.ToLowerInvariant();
+                            if (!lp.Contains("amd64")) continue;
+                            int s = (lp.Contains("_as") ? 10 : 0) + (lp.Contains("4khz-8khz") || lp.Contains("4khz_8khz") ? 2 : 0) + (lp.Contains("2khz-4khz") ? 4 : 0);
+                            if (s > bestScore) { bestScore = s; best = file; }
+                        }
+                }
+                catch { }
+            }
+            return best;
+        }
+
+        static string RunAdmin(string script, string resultFile, int waitMs)
+        {
+            try { if (File.Exists(resultFile)) File.Delete(resultFile); } catch { }
+            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encoded;
+            string conhost = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
+            try
+            {
+                var psi = Store.Headless
+                    ? new ProcessStartInfo(conhost, "--headless \"" + Store.PowerShellExe + "\" " + psArgs)
+                    : new ProcessStartInfo(Store.PowerShellExe, psArgs);
+                psi.Verb = "runas"; psi.UseShellExecute = true; psi.WindowStyle = ProcessWindowStyle.Hidden;
+                using (var p = Process.Start(psi)) { if (!p.WaitForExit(waitMs)) return "Windows took too long. Nothing more was changed."; }
+            }
+            catch (System.ComponentModel.Win32Exception) { return "Cancelled. Windows needs your OK to change the driver."; }
+            string res = File.Exists(resultFile) ? File.ReadAllText(resultFile).Trim() : "";
+            return res == "OK" ? null : (res.Length > 0 ? res : "Windows didn't finish the change.");
+        }
+
+        // Copies a driver file over the installed one. Returns null on success.
+        static string CopyDriver(string src, bool makeBackup)
+        {
+            string dst = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\hidusbf.sys");
+            string res = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "axiontune-driver-result.txt");
+            string bak = BackupFile;
+            string s =
+                "$ErrorActionPreference='Stop'; $res='" + res.Replace("'", "''") + "'\r\n" +
+                "try {\r\n" +
+                "  $src='" + src.Replace("'", "''") + "'; $dst='" + dst.Replace("'", "''") + "'; $bak='" + bak.Replace("'", "''") + "'\r\n" +
+                (makeBackup
+                  ? "  $sig = Get-AuthenticodeSignature -LiteralPath $src\r\n" +
+                    "  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Microsoft Windows Hardware Compatibility Publisher*') { throw 'That file is not signed by Microsoft, so Axiontune will not install it.' }\r\n" +
+                    "  if (-not (Test-Path -LiteralPath $dst)) { throw 'Run the hidusbf Setup.exe once first so Windows has the driver service, then try again.' }\r\n" +
+                    "  try { Checkpoint-Computer -Description 'Axiontune before polling driver' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop } catch { }\r\n" +
+                    "  New-Item -ItemType Directory -Force -Path (Split-Path $bak) | Out-Null\r\n" +
+                    "  if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak -Force }\r\n"
+                  : "  if (-not (Test-Path -LiteralPath $src)) { throw 'No backup found.' }\r\n") +
+                "  if ((Get-FileHash -LiteralPath $src).Hash -eq (Get-FileHash -LiteralPath $dst).Hash) { Set-Content -LiteralPath $res -Value 'OK'; exit 0 }\r\n" +
+                "  & sc.exe stop hidusbf | Out-Null; Start-Sleep -Seconds 2\r\n" +
+                "  try { Copy-Item -LiteralPath $src -Destination $dst -Force } catch { throw 'Windows is still using the current driver. Restart the PC once, then press the button again.' }\r\n" +
+                "  & sc.exe start hidusbf | Out-Null; Start-Sleep -Seconds 1\r\n" +
+                "  if ((& sc.exe query hidusbf | Out-String) -notmatch 'RUNNING') {\r\n" +
+                "    if (Test-Path -LiteralPath $bak) { Copy-Item -LiteralPath $bak -Destination $dst -Force; & sc.exe start hidusbf | Out-Null }\r\n" +
+                "    throw 'Windows would not load that driver, so the old one was put back. Nothing else was changed.' }\r\n" +
+                "  Set-Content -LiteralPath $res -Value 'OK'\r\n" +
+                "} catch { Set-Content -LiteralPath $res -Value $_.Exception.Message }\r\n";
+            return RunAdmin(s, res, 180000);
+        }
+
+        public static string InstallFrom(string src) { return CopyDriver(src, true); }
+        public static string RestoreBackup() { return HasBackup ? CopyDriver(BackupFile, false) : "There is no backup to restore."; }
         public static string Apply(int hz)
         {
             string stop = Check(hz);
@@ -16991,10 +17069,16 @@ namespace MouseSettingsApp
             }
             ocInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 514), Size = new Size(650, 62), UseMnemonic = false };
             p.Controls.Add(ocInfo);
+            ocSetup = Ui.MakeButton("Set up faster polling", new Rectangle(0, 582, 230, 38), false);
+            ocSetup.Click += delegate { SetupPollingDriver(); };
+            ocUndo = Ui.MakeButton("Undo (back to 1K Hz)", new Rectangle(240, 582, 230, 38), false);
+            ocUndo.Click += delegate { UndoPollingDriver(); };
+            p.Controls.Add(ocSetup); p.Controls.Add(ocUndo);
         }
 
         // ---------------- PlayStation polling rate (through the hidusbf overclock driver)
         Label ocTitle, ocNow, ocInfo;
+        Button ocSetup, ocUndo;
         Button[] ocBtns;
         bool ocBusy;
         int ocSetHz;
@@ -17004,7 +17088,9 @@ namespace MouseSettingsApp
             bool ps = devs != null && devs.PadSony;
             ocTitle.Visible = ocNow.Visible = ocInfo.Visible = ps;
             foreach (var b in ocBtns) b.Visible = ps;
+            ocSetup.Visible = ocUndo.Visible = false;   // driver setup stays tucked away; the rate buttons are all that show
             if (!ps) { ocSetHz = 0; return; }
+            ocSetup.Enabled = !ocBusy; ocUndo.Enabled = !ocBusy && PsOverclock.HasBackup;
             var r = PsOverclock.Read();
             ocSetHz = r.SetHz;
             bool ready = r.DriverInstalled && r.FilterOn && r.InstanceId != null;
@@ -17048,9 +17134,7 @@ namespace MouseSettingsApp
                 string stop = null;
                 try { stop = PsOverclock.Check(hz); } catch { }
                 if (stop != null) { ocInfo.Text = stop; SetStatus("Polling rate not changed: " + stop); return; }
-                ShowConfirmBox("Set your controller's polling rate to " + hz + " Hz?",
-                    "Windows will ask for your OK (it needs admin rights), then the controller reconnects for a second.",
-                    "Set " + hz + " Hz", () => SetOverclock(hz, true));
+                SetOverclock(hz, true);
                 return;
             }
             ocBusy = true;
@@ -17063,6 +17147,52 @@ namespace MouseSettingsApp
                 RefreshOverclock();
                 if (err != null) { ocInfo.Text = err; SetStatus("Polling rate not changed: " + err); }
                 else { try { Store.PsRate = hz; } catch { } SetStatus("Controller polling rate set to " + hz + " Hz and saved. Run the test to check it."); CheckDevicesSoon(); }
+            });
+        }
+
+        void SetupPollingDriver()
+        {
+            if (ocBusy) return;
+            if (BlockedByGame("installing the driver makes the controller reconnect.")) return;
+            string pkg = null;
+            try { pkg = PsOverclock.FindPackage(); } catch { }
+            if (pkg == null)
+            {
+                using (var dlg = new OpenFileDialog { Title = "Pick the hidusbf.sys from the Battle Beaver download (AMD64_AS folder)", Filter = "hidusbf.sys|hidusbf.sys" })
+                    if (dlg.ShowDialog(this) == DialogResult.OK) pkg = dlg.FileName;
+            }
+            if (pkg == null) { SetStatus("No driver file picked. Download the hidusbf package from Battle Beaver first."); return; }
+            string chosen = pkg;
+            ShowConfirmBox("Install the faster polling driver?",
+                "Uses " + chosen + ". Only a Microsoft-signed build is accepted. Axiontune makes a restore point and a backup first, and Undo puts the old driver back. Windows asks for your OK.",
+                "Install", () =>
+                {
+                    ocBusy = true; ocSetup.Enabled = ocUndo.Enabled = false;
+                    ocInfo.Text = "Installing the driver... click Yes if Windows asks.";
+                    string err = null;
+                    RunInBackground(() => { try { err = PsOverclock.InstallFrom(chosen); } catch (Exception ex) { err = ex.Message; } }, () =>
+                    {
+                        ocBusy = false; RefreshOverclock();
+                        if (err != null) { ocInfo.Text = err; SetStatus("Driver not changed: " + err); }
+                        else SetStatus("Driver installed. Pick 2K or 4K Hz above.");
+                    });
+                });
+        }
+
+        void UndoPollingDriver()
+        {
+            if (ocBusy || !PsOverclock.HasBackup) return;
+            if (BlockedByGame("changing the driver makes the controller reconnect.")) return;
+            ShowConfirmBox("Put the old driver back?", "Restores the backup Axiontune made (1K Hz). Windows asks for your OK.", "Undo", () =>
+            {
+                ocBusy = true; ocSetup.Enabled = ocUndo.Enabled = false;
+                string err = null;
+                RunInBackground(() => { try { err = PsOverclock.RestoreBackup(); } catch (Exception ex) { err = ex.Message; } }, () =>
+                {
+                    ocBusy = false; RefreshOverclock();
+                    if (err != null) { ocInfo.Text = err; SetStatus("Driver not changed: " + err); }
+                    else SetStatus("Old driver put back.");
+                });
             });
         }
 
@@ -28559,9 +28689,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.42";
+        public const string Version = "2.0.44";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Controller polling rate: 4000 Hz now works with the 2KHz-4KHz driver you installed, with no star on the 4K button. Pick a rate and it is saved and re-applied when you plug the controller in.";
+        public const string WhatsNew = "Controller polling rate is one click again: press 1K, 2K or 4K and it switches (and is saved), with no extra confirmation box. Rates your driver can't do still say why.";
         // Where updates come from; options.txt "updateurl" overrides it.
         public const string DefaultFeed = "https://raw.githubusercontent.com/zythe27/GearDeck/main/";
         // The app's files in the update place and the maker's folder: the Axiontune names (every copy before 1.8.81 looks
