@@ -1,9 +1,9 @@
-version=2.0.44
-notes=Controller polling rate is one click again: press 1K, 2K or 4K and it switches (and is saved), with no extra confirmation box. Rates your driver can't do still say why.
-Axiontune.cs=1f05c39a4a292c35249732fb43714799dd52dbef76e450b2d086bf8f3eca57d1
+version=2.0.45
+notes=Controller polling rate is one click: press 1K, 2K, 4K or 8K and it switches and is saved, with no extra confirmation box. The setting now applies on any USB port.
+Axiontune.cs=89931830ffa81d619f4882a9d70d391e60cc5da15977a48ed2367af850dbba6e
 Axiontune.ps1=7fed73ae668ecb19e5a786737342c9865c54bd13ac5e232df861ff31b13d61ec
 app.ico=f012c42f2f2a8a364623b4a52c1be1a5e86bc0052822c404e53667797edf041d
-GearDeck.cs=1f05c39a4a292c35249732fb43714799dd52dbef76e450b2d086bf8f3eca57d1
+GearDeck.cs=89931830ffa81d619f4882a9d70d391e60cc5da15977a48ed2367af850dbba6e
 GearDeck.ps1=7fed73ae668ecb19e5a786737342c9865c54bd13ac5e232df861ff31b13d61ec
-MouseSettings.cs=1f05c39a4a292c35249732fb43714799dd52dbef76e450b2d086bf8f3eca57d1
+MouseSettings.cs=89931830ffa81d619f4882a9d70d391e60cc5da15977a48ed2367af850dbba6e
 MouseSettings.ps1=7fed73ae668ecb19e5a786737342c9865c54bd13ac5e232df861ff31b13d61ec
