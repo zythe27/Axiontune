@@ -29,6 +29,14 @@ Axiontune updates itself: it checks for a new version when it starts and every f
 Axiontune doesn't install it: follow Battle Beaver's guide at https://battlebeavercustoms.com/pages/overclocking,
 then pick the rate on Axiontune's **Controller > Polling test** tab.
 
+## Privacy
+
+Axiontune has no account of its own and no server of its own. You sign in with Discord (only your name and picture are requested, never your password or messages; no login token is kept). Your settings stay on your PC. It contacts the internet only to: check GitHub for updates, run the Cloudflare speed test, sign you in with Discord, and (only if "Count me" is on) add anonymous +1 counts, your Discord name for the user list, your gear's model names, and your mouse DPI and polling rate (rounded to common values) to a public counter service (abacus.jasoncameron.dev). The Community tab shows only these anonymous totals by model name. No PC name, IP you can choose, or personal files are sent by Axiontune. Turn "Count me" off to send nothing, and Sign out in Settings removes your Discord info from this PC. Full text: [Privacy Policy](PRIVACY.md) and [Terms of Service](TERMS.md).
+
+## Disclaimer
+
+Axiontune is free, unofficial software provided "as is", without warranty of any kind. Changing system, driver, network, game or device settings can cause problems: use it at your own risk, and use the restore point and Undo options it offers. Axiontune is not affiliated with or endorsed by Microsoft, Logitech, Razer, SteelSeries, Corsair, GameSir, Sony, NVIDIA, AMD, Intel, Battle Beaver Customs, Roblox, Riot Games, Valve or any other company. All product names and trademarks belong to their owners and are used only to say which devices and games work with Axiontune. Axiontune only edits normal settings files and does not touch game memory or files protected by anti-cheat, but a game's rules can change: check a game's terms before changing its files.
+
 ## Credits
 
 - PlayStation calibration commands follow the open-source dualshock-tools project (MIT licence).
