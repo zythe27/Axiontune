@@ -11057,6 +11057,471 @@ namespace MouseSettingsApp
     }
 
     // ------------------------------------------------------------------ Saving to disk
+    // BIOS card on Your PC: reads the board and BIOS (never changes or flashes anything) and says how old the BIOS is.
+    static class BiosCheck
+    {
+        public class Result
+        {
+            public string Maker = "", Board = "", Version = "";
+            public DateTime Date = DateTime.MinValue;
+            public string Url = "";
+            public string ButtonText = "Open support page";
+        }
+
+        public static Result Read()
+        {
+            var r = new Result();
+            try
+            {
+                using (var s = new System.Management.ManagementObjectSearcher("select Manufacturer, Product from Win32_BaseBoard"))
+                    foreach (System.Management.ManagementObject o in s.Get()) { r.Maker = Convert.ToString(o["Manufacturer"]).Trim(); r.Board = Convert.ToString(o["Product"]).Trim(); break; }
+            }
+            catch { }
+            try
+            {
+                using (var s = new System.Management.ManagementObjectSearcher("select SMBIOSBIOSVersion, ReleaseDate from Win32_BIOS"))
+                    foreach (System.Management.ManagementObject o in s.Get())
+                    {
+                        r.Version = Convert.ToString(o["SMBIOSBIOSVersion"]).Trim();
+                        string d = Convert.ToString(o["ReleaseDate"]);
+                        if (!string.IsNullOrEmpty(d)) { try { r.Date = System.Management.ManagementDateTimeConverter.ToDateTime(d); } catch { } }
+                        break;
+                    }
+            }
+            catch { }
+            string m = r.Maker.ToLowerInvariant();
+            if (m.Contains("asustek") || m.Contains("asus")) { r.Url = "https://www.asus.com/support/download-center/"; r.ButtonText = "Open ASUS support"; }
+            else if (m.Contains("micro-star") || m.Contains("msi")) { r.Url = "https://www.msi.com/support/download"; r.ButtonText = "Open MSI support"; }
+            else if (m.Contains("gigabyte")) { r.Url = "https://www.gigabyte.com/Support/Consumer/Download"; r.ButtonText = "Open Gigabyte support"; }
+            else if (m.Contains("asrock")) { r.Url = "https://www.asrock.com/support/index.asp"; r.ButtonText = "Open ASRock support"; }
+            else
+            {
+                string q = (r.Maker + " " + r.Board + " BIOS update").Trim();
+                if (q.Length > "BIOS update".Length) { r.Url = "https://www.google.com/search?q=" + Uri.EscapeDataString(q); r.ButtonText = "Search for BIOS updates"; }
+            }
+            return r;
+        }
+
+        public static string Age(DateTime d, out bool old)
+        {
+            old = false;
+            if (d.Year < 1995) return "date unknown";
+            int months = (int)((DateTime.Now - d).TotalDays / 30.4);
+            old = months > 18;
+            return d.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture) + "  (" + (months < 1 ? "under a month" : months < 24 ? months + " months" : (months / 12) + " years " + (months % 12) + " months") + " old)";
+        }
+    }
+
+    // GPU readings and fan control for the GPU page. Only the vendors' own user-mode libraries are used (NVIDIA NVML and NVAPI,
+    // AMD ADL): no driver is installed. Fan control is always reversible: Auto hands the fan back to the graphics driver.
+    static class GpuTune
+    {
+        public class Info
+        {
+            public string Name = "", Vendor = "";
+            public double Temp = double.NaN, Fan = double.NaN, Rpm = double.NaN, Usage = double.NaN, MemPct = -1, Watts = double.NaN;
+            public int CoreMhz = -1, MemMhz = -1;
+            public string MemText = "";
+            public bool CanControl;
+            public string ControlNote = "";
+        }
+
+        public const int MinFan = 30, MaxFan = 100, SafeTemp = 85;
+        public static bool Manual;
+        public static double OrigFan = double.NaN;   // the fan % seen before Axiontune first changed it (for Put back)
+        static readonly object gate = new object();
+
+        static string FlagFile { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Axiontune", "gpufan-active"); } }
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string path);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr module, string name);
+        static T Fn<T>(IntPtr lib, string name) where T : class
+        {
+            IntPtr p = GetProcAddress(lib, name);
+            return p == IntPtr.Zero ? null : (object)Marshal.GetDelegateForFunctionPointer(p, typeof(T)) as T;
+        }
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int D0();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DCount(out uint n);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DHandle(uint i, out IntPtr h);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DName(IntPtr h, StringBuilder s, uint len);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DOut(IntPtr h, out uint v);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DOutI(IntPtr h, int kind, out uint v);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DUtil(IntPtr h, out Util u);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DMem(IntPtr h, out MemInfo m);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DSetFan(IntPtr h, uint fan, uint speed);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DDefFan(IntPtr h, uint fan);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr DQuery(uint id);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DNvEnum(IntPtr handles, out uint count);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DNvSet(IntPtr h, uint cooler, IntPtr levels);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DNvRestore(IntPtr h, IntPtr coolers, uint n);
+        [StructLayout(LayoutKind.Sequential)] struct Util { public uint Gpu, Memory; }
+        [StructLayout(LayoutKind.Sequential)] struct MemInfo { public ulong Total, Free, Used; }
+
+        // ---- NVIDIA: NVML for readings, NVAPI (then NVML) for the fan
+        static int nvState;   // 0 not tried, 1 ready, -1 none on this PC
+        static int nvCount;
+        static IntPtr nvDev;
+        static DName nvName; static DOut nvFan, nvPower; static DOutI nvTemp, nvClock; static DUtil nvUtil; static DMem nvMem;
+        static DSetFan nvSetFan; static DDefFan nvDefFan; static DOut nvNumFans;
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DReset(IntPtr h);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DOffset(IntPtr h, int offset);
+        static DReset nvResetGpuClk, nvResetMemClk, nvResetApps; static DOffset nvGpcOffset, nvMemOffset;
+        static DNvSet apiSet; static DNvRestore apiRestore; static DNvEnum apiEnum; static DOut apiTach;
+        static bool apiTried;
+
+        static void NvStart()
+        {
+            nvState = -1;
+            IntPtr lib = IntPtr.Zero;
+            foreach (var p in new[] { "nvml.dll", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvml.dll") })
+            { lib = LoadLibrary(p); if (lib != IntPtr.Zero) break; }
+            if (lib == IntPtr.Zero) return;
+            var init = Fn<D0>(lib, "nvmlInit_v2"); var count = Fn<DCount>(lib, "nvmlDeviceGetCount_v2"); var handle = Fn<DHandle>(lib, "nvmlDeviceGetHandleByIndex_v2");
+            nvName = Fn<DName>(lib, "nvmlDeviceGetName"); nvTemp = Fn<DOutI>(lib, "nvmlDeviceGetTemperature"); nvFan = Fn<DOut>(lib, "nvmlDeviceGetFanSpeed");
+            nvUtil = Fn<DUtil>(lib, "nvmlDeviceGetUtilizationRates"); nvMem = Fn<DMem>(lib, "nvmlDeviceGetMemoryInfo"); nvClock = Fn<DOutI>(lib, "nvmlDeviceGetClockInfo");
+            nvPower = Fn<DOut>(lib, "nvmlDeviceGetPowerUsage");
+            nvSetFan = Fn<DSetFan>(lib, "nvmlDeviceSetFanSpeed_v2"); nvDefFan = Fn<DDefFan>(lib, "nvmlDeviceSetDefaultFanSpeed_v2"); nvNumFans = Fn<DOut>(lib, "nvmlDeviceGetNumFans");
+            nvResetGpuClk = Fn<DReset>(lib, "nvmlDeviceResetGpuLockedClocks"); nvResetMemClk = Fn<DReset>(lib, "nvmlDeviceResetMemoryLockedClocks"); nvResetApps = Fn<DReset>(lib, "nvmlDeviceResetApplicationsClocks");
+            nvGpcOffset = Fn<DOffset>(lib, "nvmlDeviceSetGpcClkVfOffset"); nvMemOffset = Fn<DOffset>(lib, "nvmlDeviceSetMemClkVfOffset");
+            if (init == null || count == null || handle == null || nvMem == null) return;
+            if (init() != 0) return;
+            uint n; if (count(out n) != 0 || n == 0) return;
+            nvCount = (int)n;
+            ulong most = 0;
+            for (uint i = 0; i < n; i++)
+            {
+                IntPtr h; MemInfo m;
+                if (handle(i, out h) != 0) continue;
+                if (nvMem(h, out m) == 0 && (nvDev == IntPtr.Zero || m.Total > most)) { nvDev = h; most = m.Total; }
+            }
+            if (nvDev != IntPtr.Zero) nvState = 1;
+        }
+
+        static bool NvReady() { if (nvState == 0) { try { NvStart(); } catch { nvState = -1; } } return nvState == 1; }
+
+        // NVAPI's cooler calls are looked up by number (the library's own way): a wrong or missing one just means "not supported".
+        static IntPtr apiHandle;
+        static bool ApiStart()
+        {
+            if (apiTried) return apiHandle != IntPtr.Zero;
+            apiTried = true;
+            try
+            {
+                IntPtr lib = LoadLibrary("nvapi64.dll");
+                if (lib == IntPtr.Zero) return false;
+                var q = Fn<DQuery>(lib, "nvapi_QueryInterface");
+                if (q == null) return false;
+                Func<uint, IntPtr> get = id => q(id);
+                IntPtr pInit = get(0x0150E828u), pEnum = get(0xE5AC921Fu), pSet = get(0x891FA0AEu), pRestore = get(0x8F6ED0FBu), pTach = get(0x5F608315u);
+                if (pInit == IntPtr.Zero || pEnum == IntPtr.Zero || pSet == IntPtr.Zero || pRestore == IntPtr.Zero) return false;
+                if (((D0)Marshal.GetDelegateForFunctionPointer(pInit, typeof(D0)))() != 0) return false;
+                apiEnum = (DNvEnum)Marshal.GetDelegateForFunctionPointer(pEnum, typeof(DNvEnum));
+                apiSet = (DNvSet)Marshal.GetDelegateForFunctionPointer(pSet, typeof(DNvSet));
+                apiRestore = (DNvRestore)Marshal.GetDelegateForFunctionPointer(pRestore, typeof(DNvRestore));
+                if (pTach != IntPtr.Zero) apiTach = (DOut)Marshal.GetDelegateForFunctionPointer(pTach, typeof(DOut));
+                IntPtr buf = Marshal.AllocHGlobal(64 * IntPtr.Size);
+                try
+                {
+                    for (int i = 0; i < 64; i++) Marshal.WriteIntPtr(buf, i * IntPtr.Size, IntPtr.Zero);
+                    uint n;
+                    // Only one NVIDIA card: its handle is the one we mean. With several we don't guess which is which.
+                    if (apiEnum(buf, out n) == 0 && n == 1) apiHandle = Marshal.ReadIntPtr(buf, 0);
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            catch { apiHandle = IntPtr.Zero; }
+            return apiHandle != IntPtr.Zero;
+        }
+
+        static bool NvApiSet(int pct)
+        {
+            if (!ApiStart()) return false;
+            IntPtr lv = Marshal.AllocHGlobal(256);
+            try
+            {
+                for (int i = 0; i < 256; i += 4) Marshal.WriteInt32(lv, i, 0);
+                Marshal.WriteInt32(lv, 0, 164 | (1 << 16));   // NV_GPU_COOLER_LEVELS version 1
+                Marshal.WriteInt32(lv, 4, pct);               // cooler 0: level
+                Marshal.WriteInt32(lv, 8, 1);                 // policy: manual
+                return apiSet(apiHandle, 0, lv) == 0;
+            }
+            catch { return false; }
+            finally { Marshal.FreeHGlobal(lv); }
+        }
+
+        static bool NvApiRestore()
+        {
+            if (!ApiStart()) return false;
+            IntPtr ix = Marshal.AllocHGlobal(8);
+            try { Marshal.WriteInt32(ix, 0, 0); return apiRestore(apiHandle, ix, 1) == 0; }
+            catch { return false; }
+            finally { Marshal.FreeHGlobal(ix); }
+        }
+
+        static bool NvmlSet(int pct)
+        {
+            if (!NvReady() || nvSetFan == null) return false;
+            uint fans = 1; if (nvNumFans != null) { try { if (nvNumFans(nvDev, out fans) != 0 || fans == 0) fans = 1; } catch { fans = 1; } }
+            bool any = false;
+            for (uint f = 0; f < fans; f++) { try { if (nvSetFan(nvDev, f, (uint)pct) == 0) any = true; } catch { } }
+            return any;
+        }
+
+        static bool NvmlRestore()
+        {
+            if (!NvReady() || nvDefFan == null) return false;
+            uint fans = 1; if (nvNumFans != null) { try { if (nvNumFans(nvDev, out fans) != 0 || fans == 0) fans = 1; } catch { fans = 1; } }
+            bool any = false;
+            for (uint f = 0; f < fans; f++) { try { if (nvDefFan(nvDev, f) == 0) any = true; } catch { } }
+            return any;
+        }
+
+        // ---- AMD: ADL Overdrive5 (older Radeon cards; newer ones answer "not supported" and are left alone)
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr DAlloc(int size);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DAdlCreate(DAlloc cb, int connected);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DAdlCount(out int n);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DAdlActive(int i, out int active);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DAdlFan(int adapter, int thermal, ref FanVal v);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DAdlFanDef(int adapter, int thermal);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DAdlTemp(int adapter, int thermal, ref TempVal v);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DAdlAct(int adapter, ref Activity a);
+        [StructLayout(LayoutKind.Sequential)] struct FanVal { public int Size, Type, Speed, Flags; }
+        [StructLayout(LayoutKind.Sequential)] struct TempVal { public int Size, Temp; }
+        [StructLayout(LayoutKind.Sequential)] struct Activity { public int Size, Engine, Memory, Vddc, Percent, Level, Bus, Lanes, MaxLanes, Reserved; }
+        static int adlState;   // 0 not tried, 1 ready, -1 none
+        static int adlAdapter;
+        static DAlloc adlAlloc = delegate(int size) { return Marshal.AllocHGlobal(size); };
+        static DAdlFan adlFanGet, adlFanSet; static DAdlFanDef adlFanDef; static DAdlTemp adlTempGet; static DAdlAct adlActGet;
+
+        static bool AdlReady()
+        {
+            if (adlState != 0) return adlState == 1;
+            adlState = -1;
+            try
+            {
+                IntPtr lib = LoadLibrary(IntPtr.Size == 8 ? "atiadlxx.dll" : "atiadlxy.dll");
+                if (lib == IntPtr.Zero) return false;
+                var create = Fn<DAdlCreate>(lib, "ADL_Main_Control_Create"); var num = Fn<DAdlCount>(lib, "ADL_Adapter_NumberOfAdapters_Get"); var active = Fn<DAdlActive>(lib, "ADL_Adapter_Active_Get");
+                adlFanGet = Fn<DAdlFan>(lib, "ADL_Overdrive5_FanSpeed_Get"); adlFanSet = Fn<DAdlFan>(lib, "ADL_Overdrive5_FanSpeed_Set"); adlFanDef = Fn<DAdlFanDef>(lib, "ADL_Overdrive5_FanSpeedToDefault_Set");
+                adlTempGet = Fn<DAdlTemp>(lib, "ADL_Overdrive5_Temperature_Get"); adlActGet = Fn<DAdlAct>(lib, "ADL_Overdrive5_CurrentActivity_Get");
+                if (create == null || num == null || active == null || adlFanGet == null) return false;
+                if (create(adlAlloc, 1) != 0) return false;
+                int n; if (num(out n) != 0 || n <= 0) return false;
+                for (int i = 0; i < n; i++)
+                {
+                    int act; if (active(i, out act) != 0 || act == 0) continue;
+                    var v = new FanVal { Size = 16, Type = 1 };
+                    if (adlFanGet(i, 0, ref v) == 0) { adlAdapter = i; adlState = 1; return true; }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        // ---- Names
+        static string wmiName = "";
+        static string VideoName()
+        {
+            if (wmiName.Length > 0) return wmiName;
+            try
+            {
+                string best = "";
+                using (var s = new System.Management.ManagementObjectSearcher("select Name from Win32_VideoController"))
+                    foreach (System.Management.ManagementObject o in s.Get())
+                    {
+                        string n = Convert.ToString(o["Name"]);
+                        if (string.IsNullOrEmpty(n) || n.IndexOf("Basic", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Remote", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                        bool disc = n.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (best.Length == 0 || disc) best = n;
+                        if (disc) break;
+                    }
+                wmiName = best;
+            }
+            catch { }
+            return wmiName;
+        }
+
+        public static Info Read()
+        {
+            var r = new Info();
+            lock (gate)
+            {
+                try
+                {
+                    if (NvReady())
+                    {
+                        r.Vendor = "NVIDIA";
+                        var sb = new StringBuilder(96); if (nvName != null && nvName(nvDev, sb, 96) == 0) r.Name = sb.ToString();
+                        uint v; Util u; MemInfo m;
+                        if (nvTemp != null && nvTemp(nvDev, 0, out v) == 0) r.Temp = v;
+                        if (nvFan != null && nvFan(nvDev, out v) == 0) r.Fan = v;
+                        if (nvUtil != null && nvUtil(nvDev, out u) == 0) r.Usage = u.Gpu;
+                        if (nvMem(nvDev, out m) == 0 && m.Total > 0) { r.MemPct = 100.0 * m.Used / m.Total; r.MemText = (m.Used / 1073741824.0).ToString("0.0") + " of " + (m.Total / 1073741824.0).ToString("0.0") + " GB"; }
+                        if (nvClock != null) { if (nvClock(nvDev, 0, out v) == 0) r.CoreMhz = (int)v; if (nvClock(nvDev, 2, out v) == 0) r.MemMhz = (int)v; }
+                        if (nvPower != null && nvPower(nvDev, out v) == 0) r.Watts = v / 1000.0;
+                        if (apiTach != null && apiHandle != IntPtr.Zero) { try { if (apiTach(apiHandle, out v) == 0 && v > 0) r.Rpm = v; } catch { } }
+                        if (nvCount > 1) r.ControlNote = "More than one NVIDIA card found, so fan control is off (it could change the wrong one).";
+                        else if (double.IsNaN(r.Fan)) r.ControlNote = "This card doesn't report a fan (some laptops and small cards have none), so there is nothing to control.";
+                        else r.CanControl = true;
+                        if (r.Name.Length == 0) r.Name = VideoName();
+                        return r;
+                    }
+                }
+                catch { }
+                r.Name = VideoName();
+                string low = r.Name.ToLowerInvariant();
+                try
+                {
+                    if ((low.Contains("amd") || low.Contains("radeon")) && AdlReady())
+                    {
+                        r.Vendor = "AMD";
+                        var f = new FanVal { Size = 16, Type = 1 };
+                        if (adlFanGet(adlAdapter, 0, ref f) == 0) r.Fan = f.Speed;
+                        f = new FanVal { Size = 16, Type = 2 };
+                        if (adlFanGet(adlAdapter, 0, ref f) == 0 && f.Speed > 0) r.Rpm = f.Speed;
+                        if (adlTempGet != null) { var t = new TempVal { Size = 8 }; if (adlTempGet(adlAdapter, 0, ref t) == 0) r.Temp = t.Temp / 1000.0; }
+                        if (adlActGet != null)
+                        {
+                            var a = new Activity { Size = 40 };
+                            if (adlActGet(adlAdapter, ref a) == 0) { r.CoreMhz = a.Engine / 100; r.MemMhz = a.Memory / 100; if (a.Percent >= 0 && a.Percent <= 100) r.Usage = a.Percent; }
+                        }
+                        r.CanControl = adlFanSet != null && adlFanDef != null;
+                        if (!r.CanControl) r.ControlNote = "This AMD driver doesn't offer fan control to apps.";
+                        return r;
+                    }
+                }
+                catch { }
+                if (low.Contains("amd") || low.Contains("radeon")) { r.Vendor = "AMD"; r.ControlNote = "This Radeon card doesn't allow fan control from apps (newer cards only through AMD's own software)."; }
+                else if (low.Contains("intel")) { r.Vendor = "Intel"; r.ControlNote = "Intel graphics share the processor's fan, so there is no separate GPU fan to control."; }
+                else r.ControlNote = "No supported graphics card found for live readings or fan control.";
+            }
+            return r;
+        }
+
+        // Sets the fan to a fixed speed (never below the floor). Returns false with a message when the card refuses.
+        public static bool SetFan(int pct, out string message)
+        {
+            pct = Math.Max(MinFan, Math.Min(MaxFan, pct));
+            lock (gate)
+            {
+                if (!Manual) { try { OrigFan = Read().Fan; } catch { OrigFan = double.NaN; } }
+                bool ok = false; string how = "";
+                try
+                {
+                    if (NvReady())
+                    {
+                        if (nvCount > 1) { message = "More than one NVIDIA card: fan control is off."; return false; }
+                        if (NvApiSet(pct)) { ok = true; how = "NVAPI"; }
+                        else if (NvmlSet(pct)) { ok = true; how = "NVML"; }
+                    }
+                    else if (AdlReady() && adlFanSet != null)
+                    {
+                        var f = new FanVal { Size = 16, Type = 1, Speed = pct, Flags = 1 };
+                        if (adlFanSet(adlAdapter, 0, ref f) == 0) { ok = true; how = "ADL"; }
+                    }
+                }
+                catch { ok = false; }
+                if (!ok) { message = "This graphics card or driver doesn't let apps set the fan (needs Run as administrator on some PCs). Nothing was changed."; return false; }
+                try { Directory.CreateDirectory(Path.GetDirectoryName(FlagFile)); File.WriteAllText(FlagFile, how + " " + DateTime.Now.ToString("s")); } catch { }
+                Manual = true;
+                message = "Fan fixed at " + pct + "%.";
+                return true;
+            }
+        }
+
+        // Gives the fan back to the graphics driver.
+        public static bool Auto(out string message)
+        {
+            lock (gate)
+            {
+                bool ok = false;
+                try
+                {
+                    if (NvReady()) { bool a = NvApiRestore(), b = NvmlRestore(); ok = a || b; }
+                    else if (AdlReady() && adlFanDef != null) ok = adlFanDef(adlAdapter, 0) == 0;
+                }
+                catch { }
+                if (!ok && !Manual && !File.Exists(FlagFile)) ok = true;   // nothing had been changed
+                if (ok) { Manual = false; try { File.Delete(FlagFile); } catch { } message = "Fan is on Auto: the graphics driver controls it again."; return true; }
+                message = "Couldn't confirm Auto. Restart the PC to hand the fan back for sure.";
+                return false;
+            }
+        }
+
+        // Puts the fan back the way it was before Axiontune touched it: under the driver's own control.
+        public static bool PutBack(out string message)
+        {
+            bool ok = Auto(out message);
+            if (ok)
+            {
+                message = "Put back: the fan is under the driver's control again, as before" + (double.IsNaN(OrigFan) ? "" : " (it was at " + Math.Round(OrigFan) + "% when you first changed it)") + ".";
+                OrigFan = double.NaN;
+            }
+            return ok;
+        }
+
+        // True when a fixed fan speed was dropped because the card got too hot.
+        public static bool SafetyCheck()
+        {
+            if (!Manual) return false;
+            double t = Read().Temp;
+            if (!double.IsNaN(t) && t >= SafeTemp) { string m; Auto(out m); return true; }
+            return false;
+        }
+
+        // Takes the clocks back to the card's stock: locked clocks and app clocks released, clock offsets set to 0. NVIDIA only.
+        // A tool that re-applies its own overclock at startup (like MSI Afterburner) has to be reset in that tool too.
+        public static bool ResetClocks(out string message)
+        {
+            lock (gate)
+            {
+                int done = 0, tried = 0;
+                try
+                {
+                    if (!NvReady()) { message = "Resetting clocks from here works on NVIDIA cards only. Use your graphics software's reset instead."; return false; }
+                    foreach (var f in new[] { nvResetGpuClk, nvResetMemClk, nvResetApps }) if (f != null) { tried++; try { if (f(nvDev) == 0) done++; } catch { } }
+                    foreach (var f in new[] { nvGpcOffset, nvMemOffset }) if (f != null) { tried++; try { if (f(nvDev, 0) == 0) done++; } catch { } }
+                }
+                catch { }
+                if (done > 0) { message = "Clocks reset to stock (" + done + " of " + tried + " settings changed; the rest were already stock or not offered). If you use an overclock tool, reset it there too, or it will apply its profile again."; return true; }
+                message = "Nothing to reset, or this driver won't let apps do it (it may need Run as administrator). Use your graphics software's reset if clocks look wrong.";
+                return false;
+            }
+        }
+
+        // Display driver trouble in the last 7 days (Windows' own event log): "driver stopped responding" or the NVIDIA/AMD driver's errors.
+        public static int DriverCrashes()
+        {
+            int n = 0;
+            try
+            {
+                var cutoff = DateTime.Now.AddDays(-7);
+                using (var log = new System.Diagnostics.EventLog("System"))
+                {
+                    var entries = log.Entries;
+                    int scanned = 0;
+                    for (int i = entries.Count - 1; i >= 0 && scanned < 20000; i--, scanned++)
+                    {
+                        var e = entries[i];
+                        if (e.TimeWritten < cutoff) break;
+                        string src = e.Source ?? "";
+                        bool crash = (src == "Display" && (e.InstanceId & 0xFFFF) == 4101)
+                            || ((src == "nvlddmkm" || src == "amdkmdag" || src == "amdwddmg") && e.EntryType != System.Diagnostics.EventLogEntryType.Information);
+                        if (crash && ++n > 99) break;
+                    }
+                }
+            }
+            catch { }
+            return n;
+        }
+
+        public static void ReleaseOnExit() { try { if (Manual) { string m; Auto(out m); } } catch { } }
+
+        // A crash or a killed process can leave a fixed speed behind: the next start puts the fan back to Auto.
+        public static void RecoverFromCrash() { try { if (File.Exists(FlagFile)) { string m; Auto(out m); } } catch { } }
+    }
+
     static class Store
     {
         // Settings live in AppData\Roaming\Axiontune. Before 2.0.2 the folder was called MouseSettingsApp: it moves over on first start.
@@ -11465,6 +11930,8 @@ namespace MouseSettingsApp
         public static int BgStyle { get { return GetInt("bgstyle"); } set { SetInt("bgstyle", value); } }
         public static int BgArea { get { return GetInt("bgarea"); } set { SetInt("bgarea", value); } }
         // Moving background frame rate: 0 = 20, 1 = 30 (default), 2 = 45, 3 = 60 frames a second.
+        // 2.0.60: the background now defaults to 30 fps (it cost about a tenth of the CPU at 60); people still on 60 move to 30 once and can raise it again.
+        public static void MigrateBgFps() { try { if (GetInt("bgfpsmig") == 0) { SetInt("bgfpsmig", 1); if (GetInt("bgfps") == 4) SetInt("bgfps", 2); } } catch { } }
         public static int BgFps { get { int v = GetInt("bgfps"); return v == 0 ? 1 : Math.Min(3, v - 1); } set { SetInt("bgfps", value + 1); } }
         public static int BgSpeed { get { int v = GetInt("bgspeed"); return v == 0 ? 1 : v - 1; } set { SetInt("bgspeed", value + 1); } }
         // Picture blur: 0 Clear (default), 1 Soft, 2 Blurry.
@@ -16423,7 +16890,7 @@ namespace MouseSettingsApp
             nav.Controls.Add(logo);
             navTitle = new Label { Text = "Axiontune", Font = new Font(Ui.FontName, 13F, FontStyle.Bold), ForeColor = Ui.SidebarTitle, Location = new Point(54, 22), Size = new Size(150, 30), BackColor = Ui.Sidebar };
             nav.Controls.Add(navTitle);
-            string[] names = { "Mouse", "Keyboard", "Controller", "Monitor", "Network", "Input delay", "Apps", "Your PC", "Game settings", "Community", "App" };
+            string[] names = { "Mouse", "Keyboard", "Controller", "Monitor", "Network", "Input delay", "Apps & games", "Your PC", "Game settings", "Community", "App" };
             string[] icons = { "\uE962", "\uE765", "\uE7FC", "\uE7F4", "\uE839", "\uE916", "\uE71D", "\uE9D9", "\uE990", "\uE716", "\uE713" };
             navButtons = new NavButton[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -16467,10 +16934,10 @@ namespace MouseSettingsApp
         }
 
         // Sidebar groups: pages in each group are reached with the tabs along the top.
-        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 45, 16, 22, 19, 37, 14, 21, 17, 18, 15 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new[] { 28, 29, 41 }, new[] { 32, 43, 33 }, new[] { 47 }, new[] { 46 }, new[] { 48 }, new[] { 13, 39, 40, 26 } };   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
-        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", "Vibration", "Settings", "Polling test", "Calibrate", "Settings", "Key test", "Buttons", "Sticks", "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", "Lights", "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Controller", "Buttons", "Game settings", "Your PC", "Community" };
+        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 45, 16, 22, 19, 37, 14, 21, 17, 18, 15 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new int[0], new[] { 13, 39, 40, 26, 48 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
+        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", "Vibration", "Settings", "Polling test", "Calibrate", "Settings", "Key test", "Buttons", "Sticks", "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", "Lights", "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Controller", "Buttons", "Game settings", "Your PC", "Community", "GPU" };
         readonly int[] groupLast = { 0, 6, 44, 23, 27, 28, 32, 47, 46, 48, 13 };
-        static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9", "\uE716" };
+        static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9", "\uE716", "\uE950" };
         Panel tabBar;
         int curPage = -1;
         Devices devs;
@@ -16498,6 +16965,7 @@ namespace MouseSettingsApp
 
         int PageForGroup(int g)
         {
+            if (Groups[g].Length == 0) g = g == 5 ? 7 : g == 8 ? 6 : g == 9 ? 10 : 10;   // a section that moved into another
             if (PageAvailable(groupLast[g])) return groupLast[g];
             foreach (int pg in Groups[g]) if (PageAvailable(pg)) return pg;
             return Groups[g][0];
@@ -16665,7 +17133,7 @@ namespace MouseSettingsApp
         void BuildPages()
         {
             BuildTabBar();
-            pages = new Panel[49];
+            pages = new Panel[50];
             for (int i = 0; i < pages.Length; i++)
             {
                 pages[i] = new Panel { Bounds = new Rectangle(238, 56, 662, 582), Visible = false, BackColor = Ui.Page, AutoScroll = true };   // scrolls when a tab is taller than the window, so nothing is cut off
@@ -16701,6 +17169,7 @@ namespace MouseSettingsApp
             BuildOptPage(pages[PageOpt]);
             BuildPcPage(pages[PagePc]);
             BuildYourPcPage(pages[PageYourPc]);
+            BuildGpuPage(pages[PageGpu]);
             BuildCommunityPage(pages[PageCommunity]);
             BuildAppConfPage(pages[PageAppConf]);
             BuildGsPage(pages[PageGs]);
@@ -22943,6 +23412,7 @@ namespace MouseSettingsApp
             ypTimer = new System.Windows.Forms.Timer { Interval = 2000 };
             ypTimer.Tick += delegate { if (curPage == PageYourPc && Visible && WindowState != FormWindowState.Minimized) RefreshYourPc(); };
             ypTimer.Start();
+            BuildBiosCard(p);
             ApplyYpLayout();
         }
 
@@ -22979,6 +23449,8 @@ namespace MouseSettingsApp
             ypDrv.Visible = showDrv;
             Place(ypDriverLines, new Rectangle(12, 78, 638, ypRowsH + 4));
             Place(ypDrv, new Rectangle(0, ypLive.Visible ? 44 + liveH + 12 : 44, 662, 78 + ypRowsH + 4 + 14));
+            int biosTop = (showDrv ? (ypLive.Visible ? 44 + liveH + 12 : 44) + 78 + ypRowsH + 4 + 14 : (ypLive.Visible ? 44 + liveH : 44)) + 12;
+            if (ypBios != null) Place(ypBios, new Rectangle(0, biosTop, 662, 160));
             string[] partNames = { "CPU", "GPU", "RAM", "Drives", "Drivers" };
             for (int i = 0; i < 5; i++) { bool on = (hide & (1 << i)) == 0; StyleChoice(ypShowBtns[i], on); ypShowBtns[i].Text = (on ? "✓ " : "") + partNames[i]; }
             ypSpeedBtn.Text = "Refresh: " + new[] { "1 s", "2 s", "5 s" }[speed];
@@ -23013,6 +23485,7 @@ namespace MouseSettingsApp
         void RefreshYourPc()
         {
             if (ypVal[0] == null) return;
+            RefreshBios();
             if (!ypDriversDone && !ypDriversBusy)
             {
                 ypDriversBusy = true;
@@ -24942,6 +25415,327 @@ namespace MouseSettingsApp
             return null;
         }
 
+        // ---- BIOS card (Your PC)
+        CardPanel ypBios; Label[] biosVal = new Label[3]; Label biosVerdict; Button biosBtn;
+        string biosUrl; bool biosDone, biosBusy;
+
+        void BuildBiosCard(Panel p)
+        {
+            ypBios = new CardPanel { Bounds = new Rectangle(0, 500, 662, 160), Title = "BIOS" };
+            p.Controls.Add(ypBios);
+            string[] names = { "Motherboard", "BIOS version", "BIOS date" };
+            for (int i = 0; i < 3; i++)
+            {
+                ypBios.Controls.Add(new Label { Text = names[i], Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(16, 36 + i * 26), Size = new Size(140, 24), UseMnemonic = false });
+                biosVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(160, 36 + i * 26), Size = new Size(490, 24), UseMnemonic = false, AutoEllipsis = true };
+                ypBios.Controls.Add(biosVal[i]);
+            }
+            biosVerdict = new Label { Text = "Reading your BIOS...", Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 116), Size = new Size(380, 40), UseMnemonic = false };
+            ypBios.Controls.Add(biosVerdict);
+            biosBtn = Ui.MakeButton("Open support page", new Rectangle(404, 114, 246, 36), false);
+            biosBtn.Enabled = false;
+            biosBtn.Click += delegate { try { if (biosUrl != null) Process.Start(new ProcessStartInfo(biosUrl) { UseShellExecute = true }); } catch { } };
+            ypBios.Controls.Add(biosBtn);
+        }
+
+        void RefreshBios()
+        {
+            if (biosDone || biosBusy || ypBios == null) return;
+            biosBusy = true;
+            BiosCheck.Result r = null;
+            RunInBackground(() => { try { r = BiosCheck.Read(); } catch { } }, () =>
+            {
+                biosBusy = false; biosDone = true;
+                if (r == null) { biosVerdict.Text = "Couldn't read the BIOS on this PC."; return; }
+                bool old; string age = BiosCheck.Age(r.Date, out old);
+                biosVal[0].Text = (r.Maker + " " + r.Board).Trim().Length > 0 ? (r.Maker + " " + r.Board).Trim() : "not available";
+                biosVal[1].Text = r.Version.Length > 0 ? r.Version : "not available";
+                biosVal[2].Text = age;
+                for (int i = 0; i < 3; i++) biosVal[i].ForeColor = biosVal[i].Text == "not available" || biosVal[i].Text == "date unknown" ? Ui.Muted : Ui.Text;
+                biosVerdict.Text = r.Date.Year < 1995 ? "Couldn't read the BIOS date. Axiontune only reads it and never changes it."
+                    : old ? "Probably out of date. Look for a newer one, and read the maker's notes before updating."
+                          : "Recent enough ✓. Only update a BIOS if the maker's notes fix a problem you have.";
+                biosVerdict.ForeColor = old ? Color.FromArgb(220, 150, 60) : Ui.Accent;
+                biosUrl = r.Url.Length > 0 ? r.Url : null;
+                biosBtn.Text = r.ButtonText; biosBtn.Enabled = biosUrl != null;
+            });
+        }
+
+        // ---------------- GPU page (inside Your PC): live readings and a fan control that always has Auto
+        const int PageGpu = 49;
+        Label[] guName = new Label[8], guVal = new Label[8];
+        UsageBar[] guBar = new UsageBar[8];
+        DateTime guCrashAt = DateTime.MinValue; bool guCrashBusy;
+        Label guNote, guStatus, guPct;
+        FlatSlider guSlider;
+        Button guSetBtn, guAutoBtn, guAppBtn, guBackBtn, guResetBtn;
+        System.Windows.Forms.Timer guTimer, guSafeTimer;
+        bool guBusy;
+
+        void BuildGpuPage(Panel p)
+        {
+            AddTitle(p, "GPU");
+            string[] names = { "Graphics card", "Temperature", "Fan speed", "GPU use", "Video memory", "Clock speeds", "Power", "Driver crashes" };
+            bool[] bars = { false, false, true, true, true, false, false, false };
+            var live = new CardPanel { Bounds = new Rectangle(0, 0, 662, 256), Title = "Live" };
+            p.Controls.Add(live);
+            for (int i = 0; i < 8; i++)
+            {
+                int y = 36 + i * 26;
+                guName[i] = new Label { Text = names[i], Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(16, y), Size = new Size(140, 24), UseMnemonic = false };
+                live.Controls.Add(guName[i]);
+                if (bars[i])
+                {
+                    guBar[i] = new UsageBar { Location = new Point(160, y + 5), Size = new Size(210, 14) };
+                    live.Controls.Add(guBar[i]);
+                }
+                guVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(bars[i] ? 384 : 160, y), Size = new Size(bars[i] ? 268 : 490, 24), UseMnemonic = false, AutoEllipsis = true };
+                live.Controls.Add(guVal[i]);
+            }
+            var fan = new CardPanel { Bounds = new Rectangle(0, 268, 662, 300), Title = "Fan control" };
+            p.Controls.Add(fan);
+            guNote = new Label { Text = "Reading your graphics card...", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 34), Size = new Size(630, 42), UseMnemonic = false };
+            fan.Controls.Add(guNote);
+            fan.Controls.Add(new Label { Text = "Fixed speed", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(16, 86), Size = new Size(140, 24), UseMnemonic = false });
+            guSlider = new FlatSlider { Location = new Point(160, 80), Size = new Size(380, 38), Minimum = GpuTune.MinFan, Maximum = GpuTune.MaxFan, Value = 60, Cursor = Cursors.Hand };
+            guSlider.ValueChanged += delegate { guPct.Text = guSlider.Value + "%"; };
+            fan.Controls.Add(guSlider);
+            guPct = new Label { Text = "60%", Font = Ui.Bold, ForeColor = Ui.Text, Location = new Point(552, 86), Size = new Size(90, 24), UseMnemonic = false };
+            fan.Controls.Add(guPct);
+            guSetBtn = Ui.MakeButton("Set fan speed", new Rectangle(16, 132, 190, 40), true);
+            guSetBtn.Click += delegate { GpuSetFan(); };
+            fan.Controls.Add(guSetBtn);
+            guAutoBtn = Ui.MakeButton("Auto (default)", new Rectangle(214, 132, 190, 40), false);
+            guAutoBtn.Click += delegate { GpuAuto(false, false); };
+            fan.Controls.Add(guAutoBtn);
+            guAppBtn = Ui.MakeButton("Open GPU app", new Rectangle(412, 132, 190, 40), false);
+            guAppBtn.Font = Ui.Small;
+            guAppBtn.Click += delegate { OpenGpuApp(); };
+            fan.Controls.Add(guAppBtn);
+            guBackBtn = Ui.MakeButton("Put back as before", new Rectangle(16, 182, 190, 40), false);
+            guBackBtn.Click += delegate { GpuAuto(false, true); };
+            fan.Controls.Add(guBackBtn);
+            guResetBtn = Ui.MakeButton("Reset clocks to stock", new Rectangle(214, 182, 190, 40), false);
+            guResetBtn.Font = Ui.Small;
+            guResetBtn.Click += delegate
+            {
+                if (guBusy) return;
+                guBusy = true; string msg = "";
+                RunInBackground(() => { try { GpuTune.ResetClocks(out msg); } catch (Exception ex) { msg = ex.Message; } }, () => { guBusy = false; guStatus.Text = msg; SetStatus(msg); RefreshGpu(); });
+            };
+            fan.Controls.Add(guResetBtn);
+            guStatus = new Label { Text = "", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 232), Size = new Size(630, 60), UseMnemonic = false };
+            fan.Controls.Add(guStatus);
+            guTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+            guTimer.Tick += delegate { if (curPage == PageGpu && Visible && WindowState != FormWindowState.Minimized) RefreshGpu(); };
+            guTimer.Start();
+            // While a fixed speed is on, a cool-down check runs even when this page is closed: too hot means Auto again.
+            guSafeTimer = new System.Windows.Forms.Timer { Interval = 3000 };
+            guSafeTimer.Tick += delegate
+            {
+                if (!GpuTune.Manual || guBusy) return;
+                bool dropped = false;
+                RunInBackground(() => { try { dropped = GpuTune.SafetyCheck(); } catch { } }, () =>
+                {
+                    if (dropped) { SetStatus("GPU got hot (" + GpuTune.SafeTemp + " °C), so the fan went back to Auto."); ShowGpuMode(); }
+                });
+            };
+            guSafeTimer.Start();
+            StartSnapWatch();
+            ShowGpuMode();
+        }
+
+        void ShowGpuMode()
+        {
+            if (guStatus == null) return;
+            guStatus.Text = GpuTune.Manual
+                ? "Fan is fixed by Axiontune. It goes back to the driver's control when you click Auto or Put back as before, when Axiontune closes, or if the card reaches " + GpuTune.SafeTemp + " °C. The lowest allowed is " + GpuTune.MinFan + "%."
+                : "Fan is on Auto: the graphics driver controls it. The lowest speed you can set is " + GpuTune.MinFan + "%, so the card is never left without airflow.";
+            StyleChoice(guAutoBtn, !GpuTune.Manual);
+        }
+
+        void GpuSetFan()
+        {
+            if (guBusy) return;
+            guBusy = true; int pct = guSlider.Value; string msg = ""; bool ok = false;
+            RunInBackground(() => { try { ok = GpuTune.SetFan(pct, out msg); } catch (Exception ex) { msg = ex.Message; } }, () =>
+            {
+                guBusy = false; ShowGpuMode();
+                if (!ok) guStatus.Text = msg;
+                SetStatus(msg);
+                RefreshGpu();
+            });
+        }
+
+        void GpuAuto(bool quiet, bool putBack)
+        {
+            if (guBusy) return;
+            guBusy = true; string msg = ""; bool ok = false;
+            RunInBackground(() => { try { ok = putBack ? GpuTune.PutBack(out msg) : GpuTune.Auto(out msg); } catch (Exception ex) { msg = ex.Message; } }, () =>
+            {
+                guBusy = false; ShowGpuMode();
+                if (!ok) guStatus.Text = msg;
+                if (!quiet) SetStatus(msg);
+                RefreshGpu();
+            });
+        }
+
+        // The vendor's own tool, as a fallback when the card won't take fan control from here.
+        void OpenGpuApp()
+        {
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string[] paths =
+            {
+                Path.Combine(pf86, @"MSI Afterburner\MSIAfterburner.exe"), Path.Combine(pf, @"MSI Afterburner\MSIAfterburner.exe"),
+                Path.Combine(pf, @"NVIDIA Corporation\NVIDIA app\CEF\NVIDIA app.exe"), Path.Combine(pf, @"NVIDIA Corporation\NVIDIA app\NVIDIA app.exe"),
+                Path.Combine(pf, @"AMD\CNext\CNext\RadeonSoftware.exe")
+            };
+            foreach (var path in paths)
+            {
+                if (!File.Exists(path)) continue;
+                try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); return; } catch { }
+            }
+            SetStatus("No GPU tool found (MSI Afterburner, the NVIDIA app or AMD Software). Install one if you want its fan curves.");
+        }
+
+        void RefreshGpu()
+        {
+            if (guBusy || guVal[0] == null) return;
+            guBusy = true;
+            GpuTune.Info r = null;
+            RunInBackground(() => { try { r = GpuTune.Read(); } catch { } }, () =>
+            {
+                guBusy = false;
+                if (r == null) return;
+                guVal[0].Text = r.Name.Length > 0 ? r.Name : "not found";
+                guVal[1].Text = double.IsNaN(r.Temp) ? "not available" : Math.Round(r.Temp) + " °C";
+                guVal[2].Text = double.IsNaN(r.Fan) ? "not available" : Math.Round(r.Fan) + "%" + (double.IsNaN(r.Rpm) ? "" : "  ·  " + Math.Round(r.Rpm) + " RPM");
+                guBar[2].Value = double.IsNaN(r.Fan) ? -1 : r.Fan;
+                guVal[3].Text = double.IsNaN(r.Usage) ? "not available" : Math.Round(r.Usage) + "%";
+                guBar[3].Value = double.IsNaN(r.Usage) ? -1 : r.Usage;
+                guVal[4].Text = r.MemPct < 0 ? "not available" : r.MemText;
+                guBar[4].Value = r.MemPct;
+                guVal[5].Text = r.CoreMhz < 0 ? "not available" : "Core " + r.CoreMhz + " MHz" + (r.MemMhz < 0 ? "" : "  ·  Memory " + r.MemMhz + " MHz");
+                guVal[6].Text = double.IsNaN(r.Watts) ? "not available" : r.Watts.ToString("0") + " W";
+                for (int i = 0; i < 8; i++) guVal[i].ForeColor = guVal[i].Text == "not available" ? Ui.Muted : Ui.Text;
+                guNote.Text = r.CanControl
+                    ? "You can set a fixed fan speed from " + GpuTune.MinFan + "% to " + GpuTune.MaxFan + "%. Auto always hands it back to the driver. " + r.Vendor + " card found."
+                    : (r.ControlNote.Length > 0 ? r.ControlNote : "Fan control isn't available on this card.");
+                guNote.ForeColor = r.CanControl ? Ui.Muted : Ui.Accent;
+                guSlider.Enabled = guSetBtn.Enabled = r.CanControl;
+                guResetBtn.Enabled = r.Vendor == "NVIDIA";
+                if (!guCrashBusy && (DateTime.UtcNow - guCrashAt).TotalMinutes >= 5)
+                {
+                    guCrashBusy = true; int crashes = 0;
+                    RunInBackground(() => { try { crashes = GpuTune.DriverCrashes(); } catch { } }, () =>
+                    {
+                        guCrashBusy = false; guCrashAt = DateTime.UtcNow;
+                        guVal[7].Text = crashes == 0 ? "None in the last 7 days ✓" : crashes + " in the last 7 days. An unstable overclock is the likely cause.";
+                        guVal[7].ForeColor = crashes == 0 ? Ui.Text : Color.FromArgb(220, 150, 60);
+                    });
+                }
+            });
+        }
+
+        // ---------------- Self-restart for updates: a file named restart.request in the app folder, or (in the maker's own folder) a
+        // newer Axiontune.cs than the running one, restarts Axiontune once nothing is going on. The new copy starts from the
+        // launcher, so it is elevated the same way. Fans go back to Auto while closing.
+        [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput li);
+        [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
+        System.Windows.Forms.Timer restartTimer; bool restartPending; DateTime quietSince = DateTime.Now;
+
+        static double IdleSeconds()
+        {
+            var li = new LastInput { Size = 8 };
+            if (!GetLastInputInfo(ref li)) return 0;
+            uint ms = unchecked((uint)Environment.TickCount - li.Time);
+            return ms / 1000.0;
+        }
+
+        void StartRestartWatch()
+        {
+            restartTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+            restartTimer.Tick += delegate { try { RestartWatchTick(); } catch { } };
+            restartTimer.Start();
+        }
+
+        void RestartWatchTick()
+        {
+            if (!restartPending)
+            {
+                string req = Path.Combine(Store.AppDir, "restart.request");
+                if (File.Exists(req)) { restartPending = true; try { File.Delete(req); } catch { } }
+                else if (Updater.IsPublishFolder(Store.AppDir))
+                {
+                    string code = Store.CodeIn(Store.AppDir);
+                    if (File.Exists(code))
+                    {
+                        var written = File.GetLastWriteTimeUtc(code);
+                        if (written > Process.GetCurrentProcess().StartTime.ToUniversalTime() && (DateTime.UtcNow - written).TotalSeconds >= 5) restartPending = true;
+                    }
+                }
+                if (!restartPending) return;
+            }
+            if (Form.ActiveForm != null) quietSince = DateTime.Now;
+            bool quiet = IdleSeconds() >= 10 || (DateTime.Now - quietSince).TotalSeconds >= 10;
+            if (!quiet || snapping || guBusy || GameNet.OpenGame() != null) return;
+            restartPending = false;
+            RestartAfterExit = true;
+            QuitApp();
+        }
+
+        // ---------------- Self-snapshot for visual review (no UI): a file named snap.request in the Axiontune data folder makes the
+        // app step through every page and save a picture of each to the snaps folder, then go back to the page it was on.
+        System.Windows.Forms.Timer snapTimer; bool snapping;
+        static string SnapRoot { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Axiontune"); } }
+
+        void StartSnapWatch()
+        {
+            snapTimer = new System.Windows.Forms.Timer { Interval = 3000 };
+            snapTimer.Tick += delegate { try { if (!snapping && File.Exists(Path.Combine(SnapRoot, "snap.request"))) DoSnaps(); } catch { snapping = false; } };
+            snapTimer.Start();
+            StartRestartWatch();
+        }
+
+        void DoSnaps()
+        {
+            snapping = true;
+            int prev = curPage;
+            var log = new StringBuilder();
+            try
+            {
+                string dir = Path.Combine(SnapRoot, "snaps");
+                Directory.CreateDirectory(dir);
+                foreach (var old in Directory.GetFiles(dir)) { try { File.Delete(old); } catch { } }
+                try { File.Delete(Path.Combine(SnapRoot, "snap.request")); } catch { }
+                log.AppendLine("Axiontune " + Updater.Version + "  window " + Width + "x" + Height + "  zoom " + Ui.Zoom);
+                for (int i = 0; i < pages.Length; i++)
+                {
+                    if (i >= TabNames.Length || TabNames[i] == null || !Groups.Any(g => Array.IndexOf(g, i) >= 0)) continue;
+                    string file = i.ToString("00") + "-" + Regex.Replace(TabNames[i], "[^A-Za-z0-9]+", "_") + ".png";
+                    try
+                    {
+                        SelectPage(i);
+                        for (int w = 0; w < 14; w++) { Application.DoEvents(); Thread.Sleep(50); }   // let the page fill in
+                        using (var bmp = new Bitmap(Width, Height))
+                        {
+                            DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                            bmp.Save(Path.Combine(dir, file), System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        log.AppendLine("ok   " + file);
+                    }
+                    catch (Exception ex) { log.AppendLine("FAIL " + file + "  " + ex.Message); }
+                }
+            }
+            catch (Exception ex) { log.AppendLine("FAIL " + ex.Message); }
+            finally
+            {
+                try { if (prev >= 0) SelectPage(prev); } catch { }
+                try { File.WriteAllText(Path.Combine(SnapRoot, "snaps", "done.txt"), log.ToString()); } catch { }
+                snapping = false;
+            }
+        }
+
         // ---------------- Layout tab (next to App): where the sidebar is, how it looks, which sections it shows, where Axiontune opens
 
         bool navRight = Store.NavSide == 1, navCompact = Store.NavCompact;
@@ -24956,7 +25750,7 @@ namespace MouseSettingsApp
         static readonly string[] SectionNames = { "Mouse", "Keyboard", "Controller", "Monitor", "Network", "Input delay", "Apps" };
 
         // Sections 0-6 (Mouse, Keyboard, Controller, Monitor, Network, Input delay, Apps) can be hidden; App (7) always shows.
-        bool GroupHidden(int g) { return g >= 0 && g < SectionNames.Length && ((navHidden >> g) & 1) != 0; }
+        bool GroupHidden(int g) { if (g >= 0 && g < Groups.Length && Groups[g].Length == 0) return true; return g >= 0 && g < SectionNames.Length && ((navHidden >> g) & 1) != 0; }
 
         int FirstShownPage()
         {
@@ -25078,10 +25872,12 @@ namespace MouseSettingsApp
 
             p.Controls.Add(new Label { Text = "Show in the sidebar", Font = Ui.Bold, Location = new Point(0, 264), Size = new Size(300, 26) });
             layoutShowBtns = new Button[SectionNames.Length];
+            int slot = 0;
             for (int i = 0; i < SectionNames.Length; i++)
             {
                 int g = i;
-                var b = Ui.MakeButton(SectionNames[i], new Rectangle(i * 94, 294, 89, 42), false);
+                var b = Ui.MakeButton(SectionNames[i], new Rectangle(slot * 94, 294, 89, 42), false);
+                b.Visible = Groups[i].Length > 0; if (b.Visible) slot++;
                 b.Click += delegate
                 {
                     navHidden ^= 1 << g;
@@ -25096,10 +25892,12 @@ namespace MouseSettingsApp
 
             p.Controls.Add(new Label { Text = "Open Axiontune on", Font = Ui.Bold, Location = new Point(0, 380), Size = new Size(300, 26) });
             layoutStartBtns = new Button[SectionNames.Length + 1];
+            int slot2 = 0;
             for (int i = 0; i < layoutStartBtns.Length; i++)
             {
                 int sg = i;
-                var b = Ui.MakeButton(i == 0 ? "Last page" : SectionNames[i - 1], new Rectangle(i * 83, 410, 78, 42), false);
+                var b = Ui.MakeButton(i == 0 ? "Last page" : SectionNames[i - 1], new Rectangle(slot2 * 83, 410, 78, 42), false);
+                b.Visible = i == 0 || Groups[i - 1].Length > 0; if (b.Visible) slot2++;
                 b.Click += delegate { try { Store.StartGroup = sg; } catch { } UpdateLayoutButtons(); SetStatus("Axiontune will open on " + (sg == 0 ? "the last page you used" : SectionNames[sg - 1]) + " - saved."); };
                 layoutStartBtns[i] = b; p.Controls.Add(b);
             }
@@ -26594,6 +27392,7 @@ namespace MouseSettingsApp
             if (index == PageOpt) RefreshOpt();
             if (index == PagePc) RefreshPc();
             if (index == PageYourPc) RefreshYourPc();
+            if (index == PageGpu) RefreshGpu();
             if (index == PageCommunity) LoadCommunity(false);
             if (index == PageAppConf) RefreshAppConf();
             if ((index == PageGs || index == PageGsBtns) && !gpBusy && !GpDirty()) GpLoad(gpSet != null ? gpProfile : 0);
@@ -29339,7 +30138,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.59";
+        public const string Version = "2.0.61";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Preview builds: the maker can send a new version to chosen members first. Everyone else keeps the normal version.";
         // Where updates come from; options.txt "updateurl" overrides it.
@@ -30032,7 +30831,10 @@ namespace MouseSettingsApp
                 try { Application.SetCompatibleTextRenderingDefault(false); } catch { }
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
                 Application.ThreadException += (o, e) => MainForm.ReportError(e.Exception);
-                AppDomain.CurrentDomain.UnhandledException += (o, e) => LogError(e.ExceptionObject as Exception);
+                AppDomain.CurrentDomain.UnhandledException += (o, e) => { try { GpuTune.ReleaseOnExit(); } catch { } LogError(e.ExceptionObject as Exception); };
+                AppDomain.CurrentDomain.ProcessExit += (o, e) => GpuTune.ReleaseOnExit();
+                Store.MigrateBgFps();
+                ThreadPool.QueueUserWorkItem(_ => GpuTune.RecoverFromCrash());   // a fan left fixed by a crash goes back to Auto
                 // Moved to Program Files: the old copy in the user's folder goes (anything could change it, and old
                 // shortcuts would start it).
                 try
