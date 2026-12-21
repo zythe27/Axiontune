@@ -4684,8 +4684,42 @@ namespace MouseSettingsApp
         public static long Window(DateTime utc) { return (long)(utc - new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMinutes / 5; }
         public static string Day(DateTime utc) { return utc.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture); }
 
+        // The counter service allows 30 requests per 10 seconds per PC and answers "429" beyond that. Loading the
+        // Community page needs more than that, so reads past the limit failed silently and people were missing from
+        // the list. Now requests are spaced out (about 20 per 10 seconds) and a "429" is waited out and tried again.
+        static readonly object gate = new object();
+        static readonly Queue<DateTime> recent = new Queue<DateTime>();
+        static void Throttle()
+        {
+            lock (gate)
+            {
+                while (true)
+                {
+                    var now = DateTime.UtcNow;
+                    while (recent.Count > 0 && (now - recent.Peek()).TotalSeconds >= 10.5) recent.Dequeue();
+                    if (recent.Count < 20) { recent.Enqueue(now); return; }
+                    int ms = (int)Math.Max(100, 10500 - (now - recent.Peek()).TotalMilliseconds);
+                    Thread.Sleep(ms);
+                }
+            }
+        }
+
         static string Get(string what, string key)
         {
+            for (int tries = 0; tries < 4; tries++)
+            {
+                bool again;
+                string r = Get1(what, key, out again);
+                if (!again) return r;
+                Thread.Sleep(3000);
+            }
+            return null;
+        }
+
+        static string Get1(string what, string key, out bool again)
+        {
+            again = false;
+            Throttle();
             try
             {
                 System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
@@ -4699,6 +4733,7 @@ namespace MouseSettingsApp
             {
                 var r = ex.Response as System.Net.HttpWebResponse;
                 if (r != null && r.StatusCode == System.Net.HttpStatusCode.NotFound) return "{\"value\":0}";   // nobody counted yet
+                if (r != null && (int)r.StatusCode == 429) again = true;
                 return null;
             }
             catch { return null; }
@@ -4718,7 +4753,21 @@ namespace MouseSettingsApp
 
         static string Send(string path, string method, string token, out int status)
         {
+            string body = null;
+            for (int tries = 0; tries < 4; tries++)
+            {
+                body = Send1(path, method, token, out status);
+                if (status != 429) return body;
+                Thread.Sleep(3000);
+            }
+            status = 429;
+            return body;
+        }
+
+        static string Send1(string path, string method, string token, out int status)
+        {
             status = 0;
+            Throttle();
             try
             {
                 System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
@@ -26355,13 +26404,12 @@ namespace MouseSettingsApp
             List<Community.Gear> gear = null; Dictionary<string, long> sets = null; List<Community.User> names = null;
             RunInBackground(() =>
             {
-                gear = Community.ReadGear();
-                sets = Community.ReadSettings();
-                names = Community.ReadNames();
+                names = Community.ReadNames();   // only the people are shown, so only they are read (fewer requests)
+                gear = new List<Community.Gear>(); sets = new Dictionary<string, long>();
             }, () =>
             {
                 comBusy = false;
-                if (gear == null) { comNote.Text = "Couldn't reach the community list. Check your internet and press Refresh."; return; }
+                if (names == null || names.Count == 0 && Counter.Read("user-n") < 0) { comNote.Text = "Couldn't reach the community list. Check your internet and press Refresh."; return; }
                 comLoaded = DateTime.Now;
                 bool off = false;
                 try { off = Store.CountOff; } catch { }
@@ -30351,9 +30399,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.67";
+        public const string Version = "2.0.68";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Preview builds: the maker can send a new version to chosen members first. Everyone else keeps the normal version.";
+        public const string WhatsNew = "Fixed: people who turn on Show my setup now appear in Community for everyone.";
         // Where updates come from; options.txt "updateurl" overrides it.
         public const string DefaultFeed = "https://raw.githubusercontent.com/zythe27/GearDeck/main/";
         // The app's files in the update place and the maker's folder: the Axiontune names (every copy before 1.8.81 looks
