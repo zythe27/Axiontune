@@ -2707,7 +2707,9 @@ namespace MouseSettingsApp
 
         const string GameBar = @"Software\Microsoft\GameBar", GameStore = @"System\GameConfigStore", Dvr = @"Software\Microsoft\Windows\CurrentVersion\GameDVR",
                      Dx = @"Software\Microsoft\DirectX\UserGpuPreferences", DxName = "DirectXUserGlobalSettings",
-                     Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+                     Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                     Push = @"Software\Microsoft\Windows\CurrentVersion\PushNotifications", BgApps = @"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
+                     Serialize = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize";
         const string HighPlan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", BalancedPlan = "381b4222-f694-41f0-9685-ff5bb260df2e";
         static string BackupFile { get { return Path.Combine(Store.DataDir, "optimize_backup.txt"); } }
 
@@ -3074,6 +3076,33 @@ namespace MouseSettingsApp
                 Set = on => { SetDword(Personalize, "EnableTransparency", on ? 1 : 0); TellWindows("ImmersiveColorSet"); },
                 Raw = () => DwordRaw(Personalize, "EnableTransparency"),
                 Restore = r => { DwordRestore(Personalize, "EnableTransparency", r); TellWindows("ImmersiveColorSet"); }
+            },
+            new Item
+            {
+                Key = "toasts", Name = "Pop-up notifications", Best = false,
+                Desc = "Message banners from apps in the corner. Off stops them popping over your game.",
+                Get = () => (GetDword(Push, "ToastEnabled") ?? 1) != 0,
+                Set = on => SetDword(Push, "ToastEnabled", on ? 1 : 0),
+                Raw = () => DwordRaw(Push, "ToastEnabled"),
+                Restore = r => DwordRestore(Push, "ToastEnabled", r)
+            },
+            new Item
+            {
+                Key = "startupdelay", Name = "Startup apps open right away", Best = true,
+                Desc = "Windows waits about 10 seconds after sign-in before starting your apps. On skips the wait.",
+                Get = () => (GetDword(Serialize, "StartupDelayInMSec") ?? 10000) == 0,
+                Set = on => SetDword(Serialize, "StartupDelayInMSec", on ? (int?)0 : null),
+                Raw = () => DwordRaw(Serialize, "StartupDelayInMSec"),
+                Restore = r => DwordRestore(Serialize, "StartupDelayInMSec", r)
+            },
+            new Item
+            {
+                Key = "bgapps", Name = "Apps running in the background", Best = false,
+                Desc = "Store apps can keep working when closed. Off frees up memory and processor time.",
+                Get = () => (GetDword(BgApps, "GlobalUserDisabled") ?? 0) == 0,
+                Set = on => SetDword(BgApps, "GlobalUserDisabled", on ? 0 : 1),
+                Raw = () => DwordRaw(BgApps, "GlobalUserDisabled"),
+                Restore = r => DwordRestore(BgApps, "GlobalUserDisabled", r)
             },
         };
 
@@ -3470,7 +3499,7 @@ namespace MouseSettingsApp
             try { using (var k = hive.OpenSubKey(Approved + sub)) { var b = k == null ? null : k.GetValue(name) as byte[]; return b == null || b.Length == 0 || (b[0] & 1) == 0; } }
             catch { return true; }
         }
-        static bool Ours(string name, string cmd) { string t = (name + " " + cmd).ToLowerInvariant(); return t.Contains("axiontune") || t.Contains("geardeck"); }
+        static bool Ours(string name, string cmd) { string t = (name + " " + cmd).ToLowerInvariant(); return t.Contains("axiontune"); }
         static void AddRun(List<Startup> list, RegistryKey hive, string key, string sub, bool canChange)
         {
             try
@@ -3766,7 +3795,7 @@ namespace MouseSettingsApp
         }
 
         // Writes the gaming or normal settings. Only while the browser is closed: returns false if it's open (try again later).
-        // The first time, a copy of each file is kept next to it as *.geardeck.bak.
+        // The first time, a copy of each file is kept next to it as *.axiontune.bak.
         public static bool Apply(Brw b, bool gaming)
         {
             if (Running(b)) return false;
@@ -3795,8 +3824,8 @@ namespace MouseSettingsApp
 
         static void Write(string file, string text)
         {
-            if (!File.Exists(file + ".geardeck.bak")) File.Copy(file, file + ".geardeck.bak");
-            string tmp = file + ".geardeck.tmp";
+            if (!File.Exists(file + ".axiontune.bak")) File.Copy(file, file + ".axiontune.bak");
+            string tmp = file + ".axiontune.tmp";
             File.WriteAllText(tmp, text, new UTF8Encoding(false));
             File.Copy(tmp, file, true);
             File.Delete(tmp);
@@ -4846,7 +4875,7 @@ namespace MouseSettingsApp
         public static void ReportUserGear(IEnumerable<string> gear)
         {
             string slot = Store.UserSlot;
-            if (slot.Length == 0) return;
+            if (slot.Length == 0 || !Store.ShowSetup) return;
             var sent = Store.UserGearSent.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries).ToList();
             foreach (var g in gear)
             {
@@ -4893,12 +4922,44 @@ namespace MouseSettingsApp
             }
             else { Store.UserName = ""; Store.UserSlot = ""; Store.UserKeys = ""; }
             Store.UserGearSent = "";   // a new name gets its own gear list
+            try { Store.ShowSetup = false; Store.ShowKey = ""; } catch { }   // and starts hidden: turn "Show my setup" on again
             // the old name comes off the list (only this PC has the key to change it)
             if (oldSlot.Length > 0 && oldKeys.Length > 0)
             {
                 string k0 = oldKeys.Split(',')[0];
                 if (k0.Length > 0) Counter.Set("ut-" + oldSlot + "-0", 0, k0);
             }
+            return null;
+        }
+
+        // Opt-in: only people who turn on "Show my setup in Community" are listed (counter "sh-<slot>" is 1 while shown, 0 when hidden).
+        public static string SetShown(bool on)
+        {
+            if (on)
+            {
+                if (string.IsNullOrEmpty(Store.DiscordId)) return "Sign in with Discord first (the button at the top left).";
+                try { if (Store.CountOff) Store.CountOff = false; } catch { }   // turning this on is a choice to take part
+                if (Store.UserSlot.Length == 0) { try { DiscordAuth.ClaimListName(Store.DiscordId, Store.DiscordName); } catch { } }
+            }
+            string slot = Store.UserSlot;
+            if (slot.Length == 0) return on ? "Couldn't put your name on the list. Check your internet and try again." : null;
+            if (!on)
+            {
+                string k = Store.ShowKey;
+                if (k.Length > 0 && !Counter.Set("sh-" + slot, 0, k)) return "Couldn't reach the list. Check your internet and try again.";
+                Store.ShowSetup = false;
+                return null;
+            }
+            string tok = Store.ShowKey;
+            if (tok.Length > 0) { if (!Counter.Set("sh-" + slot, 1, tok)) return "Couldn't reach the list. Check your internet and try again."; }
+            else
+            {
+                int made = Counter.Create("sh-" + slot, 1, out tok);
+                if (made != 1) return "Couldn't reach the list. Check your internet and try again.";
+                Store.ShowKey = tok ?? "";
+            }
+            Store.ShowSetup = true;
+            Store.UserGearSent = "";
             return null;
         }
 
@@ -4975,6 +5036,7 @@ namespace MouseSettingsApp
             {
                 string name = Counter.ReadText("ut-", i + 1);
                 if (string.IsNullOrEmpty(name)) return;
+                if (Counter.Read("sh-" + (i + 1)) <= 0) return;   // not opted in
                 var u = new User { Name = name };
                 for (int j = 0; j < 12; j++)
                 {
@@ -5377,7 +5439,7 @@ namespace MouseSettingsApp
         }
 
         // Puts the plan into OBS's profile. Only while OBS is closed (OBS saves its own copy when it closes).
-        // The first time, a copy of each file is kept as *.geardeck.bak.
+        // The first time, a copy of each file is kept as *.axiontune.bak.
         public static string Apply(string dir, Plan p, Specs s)
         {
             if (ObsRunning()) return "Close OBS first: it saves over its settings when it closes.";
@@ -5413,13 +5475,13 @@ namespace MouseSettingsApp
             foreach (var name in new[] { "basic.ini", "streamEncoder.json" })
             {
                 string f = Path.Combine(dir, name);
-                if (File.Exists(f + ".geardeck.bak")) { File.Copy(f + ".geardeck.bak", f, true); File.Delete(f + ".geardeck.bak"); }
+                if (File.Exists(f + ".axiontune.bak")) { File.Copy(f + ".axiontune.bak", f, true); File.Delete(f + ".axiontune.bak"); }
             }
         }
 
         static void Backup(string f)
         {
-            if (File.Exists(f) && !File.Exists(f + ".geardeck.bak")) File.Copy(f, f + ".geardeck.bak");
+            if (File.Exists(f) && !File.Exists(f + ".axiontune.bak")) File.Copy(f, f + ".axiontune.bak");
         }
     }
 
@@ -5741,7 +5803,7 @@ namespace MouseSettingsApp
         public static string SetUploadLimit(int mbps)
         {
             if (mbps < 0 || mbps > 100000) return "That speed looks wrong, so nothing was changed.";
-            string errFile = Path.Combine(Path.GetTempPath(), "geardeck_uplimit.txt");
+            string errFile = Path.Combine(Path.GetTempPath(), "axiontune_uplimit.txt");
             try { File.Delete(errFile); } catch { }
             var sb = new StringBuilder("$ErrorActionPreference = 'Stop'\r\ntry {\r\n");
             sb.Append("  Get-NetQosPolicy -PolicyStore localhost -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '" + LimitName + "*' -or $_.Name -like '" + OldLimitName + "*' } | ForEach-Object { Remove-NetQosPolicy -Name $_.Name -PolicyStore localhost -Confirm:$false }\r\n");
@@ -5782,7 +5844,7 @@ namespace MouseSettingsApp
         public static string Save(IList<Game> chosen)
         {
             if (chosen.Any(g => !SafeKey.IsMatch(g.Key) || g.Exes.Any(e => !SafeExe.IsMatch(e)))) return "A game name looks unusual, so nothing was changed.";
-            string errFile = Path.Combine(Path.GetTempPath(), "geardeck_gamenet.txt");
+            string errFile = Path.Combine(Path.GetTempPath(), "axiontune_gamenet.txt");
             try { File.Delete(errFile); } catch { }
             var sb = new StringBuilder();
             sb.Append("$ErrorActionPreference = 'Stop'\r\ntry {\r\n");
@@ -6139,7 +6201,7 @@ namespace MouseSettingsApp
             if (sets.Count == 0) return null;
             var bad = sets.FirstOrDefault(s => !SafeName.IsMatch(s[0]) || !SafeKey.IsMatch(s[1]) || !SafeValue.IsMatch(s[2]));
             if (bad != null) return "Axiontune can't change \"" + bad[1] + "\" on \"" + bad[0] + "\" (unusual name).";
-            // The installed GearDeck.exe asks Windows itself (the prompt says GearDeck) and works with no window.
+            // The installed Axiontune.exe asks Windows itself (the prompt says Axiontune) and works with no window.
             string self = AdminExe();
             if (self != null)
             {
@@ -6337,7 +6399,7 @@ namespace MouseSettingsApp
         }
 
         // Starts the admin copy of Axiontune that runs the test (one Windows OK). Returns null when it started.
-        // The GearDeck.exe to run as admin: this one, or (when GearDeck is running inside PowerShell because Windows held the
+        // The Axiontune.exe to run as admin: this one, or (when Axiontune is running inside PowerShell because Windows held the
         // new .exe back for a moment) the one in Axiontune's folder, if it was built from this same code. Null when there's none.
         public static string AdminExe()
         {
@@ -6360,7 +6422,7 @@ namespace MouseSettingsApp
             catch { return null; }
         }
 
-        // Starts GearDeck as admin to do one job (arg: --admin-...). GearDeck.exe when Windows lets it start; when Smart App
+        // Starts Axiontune as admin to do one job (arg: --admin-...). Axiontune.exe when Windows lets it start; when Smart App
         // Control holds the .exe back, the same code inside PowerShell, the way Axiontune itself runs then. Throws Win32Exception
         // 1223 when the Windows OK is cancelled.
         public static Process StartAdminSelf(string arg)
@@ -11090,7 +11152,14 @@ namespace MouseSettingsApp
             }
             catch { }
             string m = r.Maker.ToLowerInvariant();
-            if (m.Contains("asustek") || m.Contains("asus")) { r.Url = "https://www.asus.com/support/download-center/"; r.ButtonText = "Open ASUS support"; }
+            // Straight to the BIOS / driver downloads of this exact board when the model is known; otherwise a search for it.
+            string model = System.Text.RegularExpressions.Regex.Replace(r.Board ?? "", @"\s*\([^)]*\)", "").Trim();   // "MAG B650 TOMAHAWK WIFI (MS-7D75)" -> "MAG B650 TOMAHAWK WIFI"
+            bool known = model.Length >= 4 && model.ToLowerInvariant() != "to be filled by o.e.m.";
+            if (known && (m.Contains("micro-star") || m.Contains("msi"))) { r.Url = "https://www.msi.com/Motherboard/" + Uri.EscapeDataString(model.Replace(' ', '-')) + "/support#bios"; r.ButtonText = "Open BIOS downloads"; }
+            else if (known && (m.Contains("asustek") || m.Contains("asus"))) { r.Url = "https://www.asus.com/supportonly/" + Uri.EscapeDataString(model) + "/helpdesk_bios/"; r.ButtonText = "Open BIOS downloads"; }
+            else if (known && (m.Contains("gigabyte") || m.Contains("asrock")))
+            { r.Url = "https://www.google.com/search?q=" + Uri.EscapeDataString(r.Maker + " " + model + " BIOS download"); r.ButtonText = "Find BIOS downloads"; }
+            else if (m.Contains("asustek") || m.Contains("asus")) { r.Url = "https://www.asus.com/support/download-center/"; r.ButtonText = "Open ASUS support"; }
             else if (m.Contains("micro-star") || m.Contains("msi")) { r.Url = "https://www.msi.com/support/download"; r.ButtonText = "Open MSI support"; }
             else if (m.Contains("gigabyte")) { r.Url = "https://www.gigabyte.com/Support/Consumer/Download"; r.ButtonText = "Open Gigabyte support"; }
             else if (m.Contains("asrock")) { r.Url = "https://www.asrock.com/support/index.asp"; r.ButtonText = "Open ASRock support"; }
@@ -11581,7 +11650,7 @@ namespace MouseSettingsApp
         // plainly, Windows Terminal (when it's the default terminal) ignores "hidden" and opens a window next to Axiontune
         // whenever Axiontune runs inside PowerShell. Older Windows: plain PowerShell.
         public static string Conhost { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe"); } }
-        // The real Windows build: GearDeck.exe is told "Windows 8" by .NET (no manifest), PowerShell gets the true one.
+        // The real Windows build: Axiontune.exe is told "Windows 8" by .NET (no manifest), PowerShell gets the true one.
         static int WindowsBuild
         {
             get
@@ -11766,9 +11835,11 @@ namespace MouseSettingsApp
         public static string DiscordWhen { get { return Opt("discordwhen"); } set { SetOpt("discordwhen", value); } }
         public static string UserSlot { get { return Opt("userslot"); } set { SetOpt("userslot", value); } }
         public static string UserKeys { get { return Opt("userkeys"); } set { SetOpt("userkeys", value); } }
+        public static bool ShowSetup { get { return GetFlag("showsetup"); } set { SetFlag("showsetup", value); } }
+        public static string ShowKey { get { return Opt("showkey"); } set { SetOpt("showkey", value); } }
         public static string UserGearSent { get { return Opt("usergearsent"); } set { SetOpt("usergearsent", value); } }
         // One text file with every Axiontune setting, to keep or to move to another PC.
-        const string BackupHeader = "GearDeck settings backup";
+        const string BackupHeader = "Axiontune settings backup";
         static readonly string[] PcOnly = { "publishdir=", "seenversion=" };
 
         public static string MakeBackup()
@@ -11850,7 +11921,7 @@ namespace MouseSettingsApp
             get { if (AdminMode) return null; try { string v; return ReadOptions().TryGetValue("updateurl", out v) ? v.Trim() : null; } catch { return null; } }
         }
         static string AdminPublishFile { get { return Path.Combine(AdminDir, "publishdir.txt"); } }
-        // Folder with Publish-GearDeck.ps1 (only on the owner's PC): shows the Publish button.
+        // Folder with Publish-Axiontune.ps1 (only on the owner's PC): shows the Publish button.
         public static string PublishDir
         {
             get
@@ -16890,7 +16961,7 @@ namespace MouseSettingsApp
             nav.Controls.Add(logo);
             navTitle = new Label { Text = "Axiontune", Font = new Font(Ui.FontName, 13F, FontStyle.Bold), ForeColor = Ui.SidebarTitle, Location = new Point(54, 22), Size = new Size(150, 30), BackColor = Ui.Sidebar };
             nav.Controls.Add(navTitle);
-            string[] names = { "Mouse", "Keyboard", "Controller", "Monitor", "Network", "Input delay", "Apps & games", "Your PC", "Game settings", "Community", "App" };
+            string[] names = { "Mouse", "Keyboard", "Controller", "Monitor", "Network", "Input delay", "Apps", "Your PC", "Game settings", "Community", "App" };
             string[] icons = { "\uE962", "\uE765", "\uE7FC", "\uE7F4", "\uE839", "\uE916", "\uE71D", "\uE9D9", "\uE990", "\uE716", "\uE713" };
             navButtons = new NavButton[names.Length];
             for (int i = 0; i < names.Length; i++)
@@ -16934,7 +17005,7 @@ namespace MouseSettingsApp
         }
 
         // Sidebar groups: pages in each group are reached with the tabs along the top.
-        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 45, 16, 22, 19, 37, 14, 21, 17, 18, 15 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new int[0], new[] { 13, 39, 40, 26, 48 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
+        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 45, 16, 22, 19, 37, 14, 21, 17, 18, 15 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new[] { 48 }, new[] { 13, 39, 40, 26 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
         static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", "Vibration", "Settings", "Polling test", "Calibrate", "Settings", "Key test", "Buttons", "Sticks", "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", "Lights", "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Controller", "Buttons", "Game settings", "Your PC", "Community", "GPU" };
         readonly int[] groupLast = { 0, 6, 44, 23, 27, 28, 32, 47, 46, 48, 13 };
         static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9", "\uE716", "\uE950" };
@@ -16965,7 +17036,7 @@ namespace MouseSettingsApp
 
         int PageForGroup(int g)
         {
-            if (Groups[g].Length == 0) g = g == 5 ? 7 : g == 8 ? 6 : g == 9 ? 10 : 10;   // a section that moved into another
+            if (Groups[g].Length == 0) g = g == 5 ? 7 : g == 8 ? 6 : 10;   // a section that moved into another
             if (PageAvailable(groupLast[g])) return groupLast[g];
             foreach (int pg in Groups[g]) if (PageAvailable(pg)) return pg;
             return Groups[g][0];
@@ -18676,9 +18747,9 @@ namespace MouseSettingsApp
 
         void BuildSticksPage(Panel p)
         {
-            padDzInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 30), Size = new Size(500, 22), UseMnemonic = false, AutoEllipsis = true };
+            padDzInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 30), Size = new Size(480, 22), UseMnemonic = false, AutoEllipsis = true };
             p.Controls.Add(padDzInfo);
-            var preset = Ui.MakeButton("Shooter preset", new Rectangle(512, 22, 150, 30), false);
+            var preset = Ui.MakeButton("Shooter preset", new Rectangle(490, 22, 150, 30), false);
             preset.Click += delegate
             {
                 if (padBusy || gmBusy) return;
@@ -18702,7 +18773,7 @@ namespace MouseSettingsApp
             for (int i = 0; i < 4; i++)
             {
                 int idx = i;
-                var b = Ui.MakeButton(GsDeadzones.Names[i], new Rectangle(81 + i * 126, 56, 120, 36), false);
+                var b = Ui.MakeButton(GsDeadzones.Names[i], new Rectangle(76 + i * 122, 56, 116, 36), false);
                 b.Click += delegate { stickSel = idx; ShowStick(); };
                 stickSelBtns[i] = b;
                 p.Controls.Add(b);
@@ -18711,13 +18782,13 @@ namespace MouseSettingsApp
             var tagIn = new TagChip("INPUT RANGE") { Location = new Point(0, 106) };
             p.Controls.Add(tagIn);
             p.Controls.Add(new Label { Text = "Deadzones", Font = Ui.Bold, Location = new Point(tagIn.Width + 8, 103), Size = new Size(200, 26) });
-            var tagOut = new TagChip("OUTPUT RANGE") { Location = new Point(340, 106) };
+            var tagOut = new TagChip("OUTPUT RANGE") { Location = new Point(328, 106) };
             p.Controls.Add(tagOut);
-            p.Controls.Add(new Label { Text = "Anti-deadzone", Font = Ui.Bold, Location = new Point(340 + tagOut.Width + 8, 103), Size = new Size(200, 26) });
+            p.Controls.Add(new Label { Text = "Anti-deadzone", Font = Ui.Bold, Location = new Point(328 + tagOut.Width + 8, 103), Size = new Size(200, 26) });
 
-            padDzGraph = new DzGraph { Bounds = new Rectangle(0, 134, 320, 130), Single = true, Highlight = 0 };
+            padDzGraph = new DzGraph { Bounds = new Rectangle(0, 134, 312, 130), Single = true, Highlight = 0 };
             p.Controls.Add(padDzGraph);
-            dzNow = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 266), Size = new Size(320, 20), TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
+            dzNow = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 266), Size = new Size(312, 20), TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
             p.Controls.Add(dzNow);
 
             string[] titles = { "Center deadzone", "Full input at", "Minimum output", "Maximum output" };
@@ -18728,7 +18799,7 @@ namespace MouseSettingsApp
                 "Output starts here once you leave the deadzone. Match your game's deadzone to skip it.",
                 "The most the game ever gets from this stick."
             };
-            Rectangle[] cards = { new Rectangle(0, 290, 320, 142), new Rectangle(0, 440, 320, 142), new Rectangle(340, 134, 322, 142), new Rectangle(340, 284, 322, 124) };
+            Rectangle[] cards = { new Rectangle(0, 290, 312, 142), new Rectangle(0, 440, 312, 134), new Rectangle(328, 134, 312, 142), new Rectangle(328, 284, 312, 124) };
             for (int c = 0; c < 4; c++)
             {
                 int col = c;
@@ -18762,31 +18833,31 @@ namespace MouseSettingsApp
                     x += w + 4;
                 }
             }
-            dzUseDrift = Ui.MakeButton("Use drift check", new Rectangle(186, 6, 132, 24), false);
+            dzUseDrift = Ui.MakeButton("Use drift check", new Rectangle(172, 6, 132, 24), false);
             dzUseDrift.Font = Ui.Small;
             dzUseDrift.Click += delegate { UseDriftCheck(); };
             dzCards[0].Controls.Add(dzUseDrift);
 
-            padDzSave = Ui.MakeButton("Save to controller", new Rectangle(340, 414, 322, 38), true);
+            padDzSave = Ui.MakeButton("Save to controller", new Rectangle(328, 414, 312, 38), true);
             padDzSave.Click += delegate { SavePadDeadzones(); };
             p.Controls.Add(padDzSave);
 
             // Jitter/Smooth for the picked stick (G7 Pro 8K only). Saved with "Save to controller".
-            var jitTitle = new Label { Text = "Jitter/Smooth", Font = Ui.Bold, Location = new Point(340, 464), Size = new Size(110, 26) };
-            padJitMinus = Ui.MakeButton("−", new Rectangle(456, 458, 40, 34), false);
-            padJitVal = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(498, 464), Size = new Size(52, 26), TextAlign = ContentAlignment.TopCenter, UseMnemonic = false };
-            padJitPlus = Ui.MakeButton("+", new Rectangle(552, 458, 40, 34), false);
-            padJitReset = Ui.MakeButton("Reset", new Rectangle(600, 458, 62, 34), false);
+            var jitTitle = new Label { Text = "Jitter/Smooth", Font = Ui.Bold, Location = new Point(328, 464), Size = new Size(102, 26) };
+            padJitMinus = Ui.MakeButton("−", new Rectangle(434, 458, 40, 34), false);
+            padJitVal = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(476, 464), Size = new Size(52, 26), TextAlign = ContentAlignment.TopCenter, UseMnemonic = false };
+            padJitPlus = Ui.MakeButton("+", new Rectangle(530, 458, 40, 34), false);
+            padJitReset = Ui.MakeButton("Reset", new Rectangle(578, 458, 62, 34), false);
             padJitMinus.Click += delegate { PadJitStep(-1); };
             padJitPlus.Click += delegate { PadJitStep(1); };
             padJitReset.Click += delegate { PadJitStep(0); };
             padJitCtrls = new Control[] { jitTitle, padJitMinus, padJitVal, padJitPlus, padJitReset };
             foreach (var c in padJitCtrls) { c.Visible = false; p.Controls.Add(c); }
 
-            var reread = Ui.MakeButton("Read from controller", new Rectangle(340, 498, 322, 32), false);
+            var reread = Ui.MakeButton("Read from controller", new Rectangle(328, 498, 312, 32), false);
             reread.Click += delegate { LoadPadSettings(); };
             p.Controls.Add(reread);
-            padDzNote = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(340, 534), Size = new Size(322, 48), UseMnemonic = false,
+            padDzNote = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(328, 534), Size = new Size(312, 38), UseMnemonic = false,
                                     Text = "Saved in the profile in use. Default = the controller's own deadzone." };
             p.Controls.Add(padDzNote);
         }
@@ -19595,7 +19666,7 @@ namespace MouseSettingsApp
                 p.Controls.Add(card);
             }
             var motion = new CardPanel { Bounds = new Rectangle(0, 362, 438, 120), Title = "Motion & overdrive" };
-            motion.Controls.Add(new Label { Text = "Boxes move across gray bands. A smear behind them: turn overdrive up in the monitor's menu. A bright or dark halo: turn it down. It also counts skipped frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(14, 32), Size = new Size(410, 44), UseMnemonic = false });
+            motion.Controls.Add(new Label { Text = "Boxes move across gray bands. A smear behind them: turn overdrive up in the monitor's menu. A bright or dark halo: turn it down. It also counts skipped frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(14, 32), Size = new Size(410, 52), UseMnemonic = false });
             var mgo = Ui.MakeButton("Start", new Rectangle(14, 78, 90, 32), false);
             mgo.Font = Ui.Small;
             mgo.Click += delegate { RunScreenTest(6); };
@@ -22610,7 +22681,7 @@ namespace MouseSettingsApp
                 string err = NetTuner.StartTest(items.Count > 0 ? a : null, items, sets, out proc, out blocked);
                 if (err != null)
                 {
-                    // Windows won't start GearDeck.exe as admin right now: still set what doesn't need testing, the other way.
+                    // Windows won't start Axiontune.exe as admin right now: still set what doesn't need testing, the other way.
                     if (blocked && sets.Count > 0)
                     {
                         SetStatus(err);
@@ -23365,7 +23436,7 @@ namespace MouseSettingsApp
         {
             AddTitle(p, "Your PC");
             string[] names = { "Processor", "Processor temp", "Graphics card", "Graphics temp", "Graphics fan", "Graphics memory", "Memory", "System drive" };
-            var live = new CardPanel { Bounds = new Rectangle(0, 44, 662, 322), Title = "Live" };
+            var live = new CardPanel { Bounds = new Rectangle(0, 44, 642, 322), Title = "Live" };
             ypLive = live;
             p.Controls.Add(live);
             for (int i = 0; i < YpRows; i++)
@@ -23375,24 +23446,24 @@ namespace MouseSettingsApp
                 live.Controls.Add(ypName[i]);
                 ypBar[i] = new UsageBar { Location = new Point(160, y + 5), Size = new Size(210, 14) };
                 live.Controls.Add(ypBar[i]);
-                ypVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(384, y), Size = new Size(268, 24), UseMnemonic = false, AutoEllipsis = true };
+                ypVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(384, y), Size = new Size(250, 24), UseMnemonic = false, AutoEllipsis = true };
                 live.Controls.Add(ypVal[i]);
             }
-            ypCopyBtn = Ui.MakeButton("Copy PC summary", new Rectangle(452, 290, 198, 30), false);
+            ypCopyBtn = Ui.MakeButton("Copy PC summary", new Rectangle(432, 290, 198, 30), false);
             ypCopyBtn.Font = Ui.Small;
             ypCopyBtn.Click += delegate { CopyPcSummary(); };
             live.Controls.Add(ypCopyBtn);
-            ypOther = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 36 + YpRows * 28 + 2), Size = new Size(630, 22), UseMnemonic = false, AutoEllipsis = true };
+            ypOther = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 36 + YpRows * 28 + 2), Size = new Size(400, 22), UseMnemonic = false, AutoEllipsis = true };
             live.Controls.Add(ypOther);
-            var drv = new CardPanel { Bounds = new Rectangle(0, 378, 662, 196), Title = "Drivers" };
+            var drv = new CardPanel { Bounds = new Rectangle(0, 378, 642, 196), Title = "Drivers" };
             p.Controls.Add(drv);
             ypDrv = drv;
             // The verdict and the button share the top line; the driver list below scrolls if it is long, so nothing is cut off.
             ypVerdict = new Label { Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 34), Size = new Size(380, 40), UseMnemonic = false, Text = "Reading drivers..." };
             drv.Controls.Add(ypVerdict);
-            ypDriverLines = new Panel { Location = new Point(12, 76), Size = new Size(638, 112), BackColor = Ui.Surface };   // no scrolling: the card grows to fit the rows
+            ypDriverLines = new Panel { Location = new Point(12, 76), Size = new Size(618, 112), BackColor = Ui.Surface };   // no scrolling: the card grows to fit the rows
             drv.Controls.Add(ypDriverLines);
-            ypPageBtn = Ui.MakeButton("Open graphics driver page", new Rectangle(404, 34, 246, 36), false);
+            ypPageBtn = Ui.MakeButton("Open graphics driver page", new Rectangle(384, 34, 246, 36), false);
             ypPageBtn.Click += delegate { try { if (ypVendorUrl != null) Process.Start(new ProcessStartInfo(ypVendorUrl) { UseShellExecute = true }); } catch { } };
             drv.Controls.Add(ypPageBtn);
             // Customize: tap a part to show or hide it; the speed button cycles how often it refreshes. Saved.
@@ -23400,12 +23471,12 @@ namespace MouseSettingsApp
             for (int i = 0; i < 5; i++)
             {
                 int bit = i;
-                ypShowBtns[i] = Ui.MakeButton(partNames[i], new Rectangle(150 + i * 80, 4, 76, 30), false);
+                ypShowBtns[i] = Ui.MakeButton(partNames[i], new Rectangle(130 + i * 78, 4, 76, 30), false);
                 ypShowBtns[i].Font = Ui.Small;
                 ypShowBtns[i].Click += delegate { try { Store.YpHide = Store.YpHide ^ (1 << bit); } catch { } ApplyYpLayout(); };
                 p.Controls.Add(ypShowBtns[i]);
             }
-            ypSpeedBtn = Ui.MakeButton("", new Rectangle(552, 4, 110, 30), false);
+            ypSpeedBtn = Ui.MakeButton("", new Rectangle(530, 4, 110, 30), false);
             ypSpeedBtn.Font = Ui.Small;
             ypSpeedBtn.Click += delegate { try { Store.YpSpeed = (Store.YpSpeed + 1) % 3; } catch { } ApplyYpLayout(); };
             p.Controls.Add(ypSpeedBtn);
@@ -23432,7 +23503,7 @@ namespace MouseSettingsApp
                     if (show)
                     {
                         // Place() keeps the normal-size spot, so the window zoom still scales it (setting .Top would not).
-                        Place(ypName[i], new Rectangle(16, y, 140, 26)); Place(ypBar[i], new Rectangle(160, y + 6, 210, 14)); Place(ypVal[i], new Rectangle(384, y, 268, 26));
+                        Place(ypName[i], new Rectangle(16, y, 140, 26)); Place(ypBar[i], new Rectangle(160, y + 6, 210, 14)); Place(ypVal[i], new Rectangle(384, y, 250, 26));
                         y += 28;
                     }
                 }
@@ -23440,17 +23511,17 @@ namespace MouseSettingsApp
             bool showDrives = (hide & 8) == 0;
             ypOther.Visible = showDrives && ypOther.Text.Length > 0;
             bool anyRows = y > 36;
-            Place(ypOther, new Rectangle(16, y + 4, 430, 24)); Place(ypCopyBtn, new Rectangle(452, y, 198, 30)); y += 36;
+            Place(ypOther, new Rectangle(16, y + 4, 400, 24)); Place(ypCopyBtn, new Rectangle(432, y, 198, 30)); y += 36;
             ypCopyBtn.Visible = anyRows;
             ypLive.Visible = anyRows;
             int liveH = y + 12;
-            Place(ypLive, new Rectangle(0, 44, 662, liveH));
+            Place(ypLive, new Rectangle(0, 44, 642, liveH));
             bool showDrv = (hide & 16) == 0;
             ypDrv.Visible = showDrv;
-            Place(ypDriverLines, new Rectangle(12, 78, 638, ypRowsH + 4));
-            Place(ypDrv, new Rectangle(0, ypLive.Visible ? 44 + liveH + 12 : 44, 662, 78 + ypRowsH + 4 + 14));
+            Place(ypDriverLines, new Rectangle(12, 78, 618, ypRowsH + 4));
+            Place(ypDrv, new Rectangle(0, ypLive.Visible ? 44 + liveH + 12 : 44, 642, 78 + ypRowsH + 4 + 14));
             int biosTop = (showDrv ? (ypLive.Visible ? 44 + liveH + 12 : 44) + 78 + ypRowsH + 4 + 14 : (ypLive.Visible ? 44 + liveH : 44)) + 12;
-            if (ypBios != null) Place(ypBios, new Rectangle(0, biosTop, 662, 160));
+            if (ypBios != null) Place(ypBios, new Rectangle(0, biosTop, 642, 160));
             string[] partNames = { "CPU", "GPU", "RAM", "Drives", "Drivers" };
             for (int i = 0; i < 5; i++) { bool on = (hide & (1 << i)) == 0; StyleChoice(ypShowBtns[i], on); ypShowBtns[i].Text = (on ? "✓ " : "") + partNames[i]; }
             ypSpeedBtn.Text = "Refresh: " + new[] { "1 s", "2 s", "5 s" }[speed];
@@ -23501,7 +23572,7 @@ namespace MouseSettingsApp
                     {
                         string when = d.Date.Year > 1990 ? d.Date.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture) : "date unknown";
                         ypDriverText += d.Kind + ": " + d.Name + " " + YourPc.FriendlyVersion(d) + " (" + when + ")\r\n";
-                        ypDriverLines.Controls.Add(new Label { Text = d.Kind + ": " + d.Name + "  -  " + YourPc.FriendlyVersion(d) + "  (" + when + ")", Font = Ui.Small, ForeColor = Ui.Text, Location = new Point(4, ry), Size = new Size(630, 24), UseMnemonic = false, AutoEllipsis = true });
+                        ypDriverLines.Controls.Add(new Label { Text = d.Kind + ": " + d.Name + "  -  " + YourPc.FriendlyVersion(d) + "  (" + when + ")", Font = Ui.Small, ForeColor = Ui.Text, Location = new Point(4, ry), Size = new Size(610, 24), UseMnemonic = false, AutoEllipsis = true });
                         ry += 24;
                         if (d.Kind == "Graphics" && ypVendorUrl == null)
                         {
@@ -23517,7 +23588,7 @@ namespace MouseSettingsApp
                             }
                         }
                     }
-                    if (ry == 0) { ry = 24; ypDriverLines.Controls.Add(new Label { Text = "No drivers could be read on this PC.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(4, 0), Size = new Size(630, 24), UseMnemonic = false }); }
+                    if (ry == 0) { ry = 24; ypDriverLines.Controls.Add(new Label { Text = "No drivers could be read on this PC.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(4, 0), Size = new Size(610, 24), UseMnemonic = false }); }
                     ypRowsH = ry; ApplyYpLayout();
                     ypVerdict.Text = verdict.Length > 0 ? verdict : "Only reads your PC. Nothing is changed.";
                     ypPageBtn.Enabled = ypVendorUrl != null;
@@ -24035,7 +24106,7 @@ namespace MouseSettingsApp
             lagLimitBtn.Visible = false;
             lagLimitBtn.Click += delegate { LagLimitClick(); };
             p.Controls.Add(lagLimitBtn);
-            lagLimitNote = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(452, 104), Size = new Size(200, 44), UseMnemonic = false };
+            lagLimitNote = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(452, 104), Size = new Size(200, 52), UseMnemonic = false };
             p.Controls.Add(lagLimitNote);
             string[] names = { "Ping at rest", "Ping while downloading", "Ping while uploading", "Jitter at rest", "Packet loss", "Download speed", "Upload speed" };
             lagVal = new Label[names.Length];
@@ -24574,7 +24645,7 @@ namespace MouseSettingsApp
             bool sameSite = stService == null || stService == platform;
             bool auto = Store.StreamAuto;
             stApplyBtn.Text = auto ? "Undo my OBS changes" : "Change OBS for me";
-            stApplyBtn.Enabled = obs && (auto ? File.Exists(Path.Combine(stObsDir, "basic.ini.geardeck.bak")) : true);
+            stApplyBtn.Enabled = obs && (auto ? File.Exists(Path.Combine(stObsDir, "basic.ini.axiontune.bak")) : true);
             // Axiontune changes OBS by itself: right away if OBS is closed, otherwise as soon as it closes
             stPending = false;
             if (obs && sameSite && change > 0 && auto && sp != null && !stBusy)
@@ -25421,18 +25492,18 @@ namespace MouseSettingsApp
 
         void BuildBiosCard(Panel p)
         {
-            ypBios = new CardPanel { Bounds = new Rectangle(0, 500, 662, 160), Title = "BIOS" };
+            ypBios = new CardPanel { Bounds = new Rectangle(0, 500, 642, 160), Title = "BIOS" };
             p.Controls.Add(ypBios);
             string[] names = { "Motherboard", "BIOS version", "BIOS date" };
             for (int i = 0; i < 3; i++)
             {
                 ypBios.Controls.Add(new Label { Text = names[i], Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(16, 36 + i * 26), Size = new Size(140, 24), UseMnemonic = false });
-                biosVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(160, 36 + i * 26), Size = new Size(490, 24), UseMnemonic = false, AutoEllipsis = true };
+                biosVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(160, 36 + i * 26), Size = new Size(470, 24), UseMnemonic = false, AutoEllipsis = true };
                 ypBios.Controls.Add(biosVal[i]);
             }
             biosVerdict = new Label { Text = "Reading your BIOS...", Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 116), Size = new Size(380, 40), UseMnemonic = false };
             ypBios.Controls.Add(biosVerdict);
-            biosBtn = Ui.MakeButton("Open support page", new Rectangle(404, 114, 246, 36), false);
+            biosBtn = Ui.MakeButton("Open support page", new Rectangle(384, 114, 246, 36), false);
             biosBtn.Enabled = false;
             biosBtn.Click += delegate { try { if (biosUrl != null) Process.Start(new ProcessStartInfo(biosUrl) { UseShellExecute = true }); } catch { } };
             ypBios.Controls.Add(biosBtn);
@@ -25697,45 +25768,111 @@ namespace MouseSettingsApp
             StartRestartWatch();
         }
 
+        // A window parked far off the screen (never shown to the user, no taskbar button, never takes focus) that pages are drawn in
+        // while their picture is taken, so the page being looked at on screen never changes.
+        class SnapHost : Form
+        {
+            public SnapHost()
+            {
+                FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual;
+                Location = new Point(-32000, -32000); ClientSize = new Size(662, 582); BackColor = Ui.Page;
+            }
+            protected override bool ShowWithoutActivation { get { return true; } }
+            protected override CreateParams CreateParams { get { var cp = base.CreateParams; cp.ExStyle |= 0x00000080 | 0x08000000; return cp; } }   // tool window, no activate
+        }
+
+        // The data a page shows, read the same way as when it is opened, but without the side effects of opening it (no device
+        // connections, no tests started, no focus moved).
+        void CaptureLoad(int index)
+        {
+            if (index == PageApp) RefreshAppPage();
+            if (index == PageKb) { RefreshKeyboardInfo(); RefreshKeyboardRate(); }
+            if (index == PageKr && !krBusy) LoadKeyResponse();
+            if (index == PageKl) LoadLights();
+            if (index == PageNet && !netBusy) LoadNetwork();
+            if (index == PageOpt) RefreshOpt();
+            if (index == PagePc) RefreshPc();
+            if (index == PageYourPc) RefreshYourPc();
+            if (index == PageGpu) RefreshGpu();
+            if (index == PageCommunity) LoadCommunity(false);
+            if (index == PageAppConf) RefreshAppConf();
+            if (index == PageGames) RefreshGames();
+            if (index == PageApps) RefreshApps();
+            if (index == PageStream) RefreshStream();
+            if (index == PageDns) RefreshDns();
+            if (index == PageLag) RefreshLagLimit();
+            if (index == PageDelay) CheckPorts();
+            if (index == PageMon || index == PageMonTest || index == PageMonOsd) RefreshMonitorPage();
+        }
+
         void DoSnaps()
         {
             snapping = true;
-            int prev = curPage;
             var log = new StringBuilder();
+            SnapHost host = null;
             try
             {
                 string dir = Path.Combine(SnapRoot, "snaps");
                 Directory.CreateDirectory(dir);
                 foreach (var old in Directory.GetFiles(dir)) { try { File.Delete(old); } catch { } }
                 try { File.Delete(Path.Combine(SnapRoot, "snap.request")); } catch { }
-                log.AppendLine("Axiontune " + Updater.Version + "  window " + Width + "x" + Height + "  zoom " + Ui.Zoom);
+                log.AppendLine("Axiontune " + Updater.Version + "  window " + Width + "x" + Height + "  zoom " + Ui.Zoom + "  (each page drawn off-screen; the tab on screen is not changed)");
+                host = new SnapHost();
+                host.Show();
                 for (int i = 0; i < pages.Length; i++)
                 {
                     if (i >= TabNames.Length || TabNames[i] == null || !Groups.Any(g => Array.IndexOf(g, i) >= 0)) continue;
                     string file = i.ToString("00") + "-" + Regex.Replace(TabNames[i], "[^A-Za-z0-9]+", "_") + ".png";
+                    var pg = pages[i];
+                    Rectangle oldBounds = pg.Bounds;
+                    int z = Controls.GetChildIndex(pg);
+                    bool here = i == curPage;
                     try
                     {
-                        SelectPage(i);
-                        for (int w = 0; w < 14; w++) { Application.DoEvents(); Thread.Sleep(50); }   // let the page fill in
-                        using (var bmp = new Bitmap(Width, Height))
+                        if (!here)
                         {
-                            DrawToBitmap(bmp, new Rectangle(0, 0, Width, Height));
+                            zoomApplying = true;
+                            Controls.Remove(pg);
+                            host.Controls.Add(pg);
+                            pg.Bounds = new Rectangle(0, 0, oldBounds.Width, oldBounds.Height);
+                            pg.Visible = true;
+                            try { CaptureLoad(i); } catch { }
+                            for (int w = 0; w < 14; w++) { Application.DoEvents(); Thread.Sleep(50); }   // let the page fill in
+                        }
+                        using (var bmp = new Bitmap(pg.Width, pg.Height))
+                        {
+                            pg.DrawToBitmap(bmp, new Rectangle(0, 0, pg.Width, pg.Height));
                             bmp.Save(Path.Combine(dir, file), System.Drawing.Imaging.ImageFormat.Png);
                         }
                         log.AppendLine("ok   " + file);
                     }
                     catch (Exception ex) { log.AppendLine("FAIL " + file + "  " + ex.Message); }
+                    finally
+                    {
+                        if (!here)
+                        {
+                            try
+                            {
+                                pg.Visible = false;
+                                host.Controls.Remove(pg);
+                                Controls.Add(pg);
+                                Controls.SetChildIndex(pg, Math.Min(z, Controls.Count - 1));
+                                pg.Bounds = oldBounds;
+                            }
+                            catch { }
+                            zoomApplying = false;
+                        }
+                    }
                 }
             }
             catch (Exception ex) { log.AppendLine("FAIL " + ex.Message); }
             finally
             {
-                try { if (prev >= 0) SelectPage(prev); } catch { }
+                try { if (host != null) { host.Close(); host.Dispose(); } } catch { }
                 try { File.WriteAllText(Path.Combine(SnapRoot, "snaps", "done.txt"), log.ToString()); } catch { }
                 snapping = false;
             }
         }
-
         // ---------------- Layout tab (next to App): where the sidebar is, how it looks, which sections it shows, where Axiontune opens
 
         bool navRight = Store.NavSide == 1, navCompact = Store.NavCompact;
@@ -26149,6 +26286,9 @@ namespace MouseSettingsApp
         Label comNote;
         DateTime comLoaded = DateTime.MinValue;
         bool comBusy;
+        CheckBox comShow; bool comShowBusy;
+        Community.User comUser;
+        List<Community.Gear> comGear; Dictionary<string, long> comSets; List<Community.User> comNames;
 
         void BuildCommunityPage(Panel p)
         {
@@ -26158,7 +26298,23 @@ namespace MouseSettingsApp
             var refresh = Ui.MakeButton("Refresh", new Rectangle(552, 4, 100, 30), false);
             refresh.Click += delegate { LoadCommunity(true); };
             p.Controls.Add(refresh);
-            comBody = new Panel { Bounds = new Rectangle(0, 48, 662, 530), AutoScroll = true, BackColor = Ui.Page };
+            comShow = new CheckBox { Text = "Show my setup in Community", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 46), Size = new Size(380, 28), Checked = Store.ShowSetup, UseMnemonic = false };
+            comShow.CheckedChanged += delegate
+            {
+                if (comShowBusy) return;
+                bool want = comShow.Checked; comShowBusy = true; comShow.Enabled = false;
+                string err = null;
+                RunInBackground(() => { err = Community.SetShown(want); }, () =>
+                {
+                    comShowBusy = false; comShow.Enabled = true;
+                    if (err != null) { comShowBusy = true; comShow.Checked = !want; comShowBusy = false; SetStatus(err); comNote.Text = err; return; }
+                    SetStatus(want ? "Your setup is now shown in Community. Your Discord name, devices and mouse settings." : "Your setup is hidden from Community.");
+                    LoadCommunity(true);
+                });
+            };
+            p.Controls.Add(comShow);
+            p.Controls.Add(new Label { Text = "Off by default. Shares your Discord name and the models of your mouse, keyboard, controller and monitor with everyone using Axiontune.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 74), Size = new Size(650, 34), UseMnemonic = false });
+            comBody = new Panel { Bounds = new Rectangle(0, 114, 662, 464), AutoScroll = true, BackColor = Ui.Page };
             Ui.ThemeScrollBars(comBody);
             p.Controls.Add(comBody);
         }
@@ -26175,7 +26331,7 @@ namespace MouseSettingsApp
             {
                 gear = Community.ReadGear();
                 sets = Community.ReadSettings();
-                if (maker) names = Community.ReadNames();
+                names = Community.ReadNames();
             }, () =>
             {
                 comBusy = false;
@@ -26183,14 +26339,17 @@ namespace MouseSettingsApp
                 comLoaded = DateTime.Now;
                 bool off = false;
                 try { off = Store.CountOff; } catch { }
-                comNote.Text = off ? "What people use, counted by model name only. You are not counted: turn on \"Count me\" in Settings to be included."
-                                   : "What people use, counted by model name only. No names, accounts or ids.";
+                comNote.Text = "Members who chose to show their setup. Press a name to see what they use." + (off ? " Turn on \"Count me\" in App to take part." : "");
                 FillCommunity(gear, sets ?? new Dictionary<string, long>(), names);
             });
         }
 
         void FillCommunity(List<Community.Gear> gear, Dictionary<string, long> sets, List<Community.User> names)
         {
+            comGear = gear; comSets = sets; comNames = names;
+            if (comUser != null && names != null) { var still = names.FirstOrDefault(x => x.Name == comUser.Name); if (still != null) { ShowCommunityUser(still); return; } }
+            comUser = null;
+            if (names == null) names = new List<Community.User>();
             comBody.SuspendLayout();
             foreach (Control c in comBody.Controls.Cast<Control>().ToList()) { comBody.Controls.Remove(c); c.Dispose(); }
             int y = 0;
@@ -26204,52 +26363,80 @@ namespace MouseSettingsApp
                 comBody.Controls.Add(new Label { Text = n + (n == 1 ? " person" : " people"), Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(482, y + 1), Size = new Size(136, 22), UseMnemonic = false, AutoEllipsis = true });
                 y += 28;
             };
-            var kinds = new[] { new KeyValuePair<char, string>('m', "MICE"), new KeyValuePair<char, string>('k', "KEYBOARDS"), new KeyValuePair<char, string>('c', "CONTROLLERS"), new KeyValuePair<char, string>('d', "MONITORS") };
-            foreach (var k in kinds)
-            {
-                var rows = gear.Where(g => g.Kind == k.Key).OrderByDescending(g => g.People).ThenBy(g => g.Name).ToList();
-                head(k.Value + "  (" + rows.Count + ")");
-                if (rows.Count == 0) none("None yet");
-                long max = rows.Count > 0 ? rows[0].People : 0;
-                foreach (var g in rows.Take(8)) row(g.Name, g.People, max);
-                if (rows.Count > 8) none("and " + (rows.Count - 8) + " more");
-            }
-            Action<string, string, int[], string> setting = (title, key, steps, unit) =>
-            {
-                var rs = steps.Select(v => new KeyValuePair<int, long>(v, sets.ContainsKey(key + "-" + v) ? sets[key + "-" + v] : 0)).Where(r => r.Value > 0).OrderByDescending(r => r.Value).ToList();
-                head(title);
-                if (rs.Count == 0) none("Nobody has shared this yet");
-                foreach (var r in rs.Take(6)) row(r.Key + " " + unit, r.Value, rs[0].Value);
-            };
-            setting("MOUSE DPI PEOPLE USE (to the nearest step)", "dpi", Community.DpiSteps, "DPI");
-            setting("MOUSE POLLING RATE PEOPLE USE", "hz", Community.RateSteps, "Hz");
             if (names != null)
             {
-                head("USERS  (" + names.Count + ")   only you see this");
-                none("Tick \"Preview\" to let someone try the next version before everyone (see Publishing in App).");
+                head("PEOPLE  (" + names.Count + ")");
+                if (PublishScript != null) none("Open a profile to pick who gets preview builds.");
                 var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-                if (names.Count == 0) none("Nobody has signed in yet");
+                if (names.Count == 0) none("Nobody is showing their setup yet. Turn it on above to be the first.");
                 foreach (var u in names)
                 {
-                    string g = u.Gear.Count == 0 ? "no gear sent yet" : string.Join(", ", u.Gear.OrderBy(t => "mkcd".IndexOf(t[0])).Select(t => t.Substring(1)).ToArray());
-                    comBody.Controls.Add(new Label { Text = u.Name + "  ·  " + g, Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, y), Size = new Size(530, 24), UseMnemonic = false, AutoEllipsis = true });
-                    var tcb = new CheckBox { Text = "Preview", Font = Ui.Small, ForeColor = Ui.BodyText, Location = new Point(540, y), Size = new Size(100, 24), Checked = testerSet.Contains(u.Name.ToLowerInvariant()) };
-                    string tn = u.Name.ToLowerInvariant();
-                    tcb.CheckedChanged += delegate
-                    {
-                        var cur = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-                        if (tcb.Checked) cur.Add(tn); else cur.Remove(tn);
-                        try { Store.Testers = string.Join(",", cur.ToArray()); } catch { }
-                        RefreshPublishButton();
-                    };
-                    comBody.Controls.Add(tcb);
-                    y += 28;
+                    var uu = u;
+                    string g = u.Gear.Count == 0 ? "no gear sent yet" : u.Gear.Count + (u.Gear.Count == 1 ? " item" : " items");
+                    var ub = Ui.MakeButton(u.Name + "   ·   " + g + "   ›", new Rectangle(0, y, 620, 34), false);
+                    ub.TextAlign = ContentAlignment.MiddleLeft;
+                    ub.Click += delegate { ShowCommunityUser(uu); };
+                    comBody.Controls.Add(ub);
+                    y += 40;
                 }
             }
             comBody.Controls.Add(new Label { Text = " ", Location = new Point(0, y + 10), Size = new Size(10, 10) });   // keeps a little room under the last row
             comBody.ResumeLayout();
         }
 
+        // One member's own page, laid out as a profile card: who they are, then their devices and settings in sections.
+        void ShowCommunityUser(Community.User u)
+        {
+            comUser = u;
+            comBody.SuspendLayout();
+            foreach (Control c in comBody.Controls.Cast<Control>().ToList()) { comBody.Controls.Remove(c); c.Dispose(); }
+            var back = Ui.MakeButton("‹  Back", new Rectangle(0, 0, 110, 34), false);
+            back.Click += delegate { comUser = null; if (comGear != null) FillCommunity(comGear, comSets ?? new Dictionary<string, long>(), comNames); };
+            comBody.Controls.Add(back);
+            string tn = u.Name.ToLowerInvariant();
+            var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+            var tcb = new CheckBox { Text = "Preview builds", Font = Ui.Small, ForeColor = Ui.BodyText, Location = new Point(490, 6), Size = new Size(130, 24), Checked = testerSet.Contains(tn) };
+            tcb.CheckedChanged += delegate
+            {
+                var cur = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+                if (tcb.Checked) cur.Add(tn); else cur.Remove(tn);
+                try { Store.Testers = string.Join(",", cur.ToArray()); } catch { }
+                RefreshPublishButton();
+            };
+            tcb.Visible = PublishScript != null;
+            comBody.Controls.Add(tcb);
+            int y = 46;
+            // header card: a round initial, the name, how many devices
+            var head = new Panel { BackColor = Ui.Surface, Bounds = new Rectangle(0, y, 620, 76) };
+            string initial = u.Name.Length > 0 ? u.Name.Substring(0, 1).ToUpperInvariant() : "?";
+            head.Controls.Add(new Label { Text = initial, Font = new Font(Ui.FontName, 18F, FontStyle.Bold), ForeColor = Color.White, BackColor = Ui.Accent, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(16, 14, 48, 48), UseMnemonic = false });
+            head.Controls.Add(new Label { Text = u.Name, Font = new Font(Ui.FontName, 13F, FontStyle.Bold), ForeColor = Ui.Text, BackColor = Ui.Surface, Location = new Point(78, 12), Size = new Size(528, 30), UseMnemonic = false, AutoEllipsis = true });
+            head.Controls.Add(new Label { Text = u.Gear.Count == 0 ? "No devices shared yet" : u.Gear.Count + (u.Gear.Count == 1 ? " device shared" : " devices shared"), Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Ui.Surface, Location = new Point(78, 44), Size = new Size(528, 22), UseMnemonic = false });
+            comBody.Controls.Add(head);
+            y += 88;
+            Action<string, string[][]> card = (title, rows) =>
+            {
+                int h = 40 + rows.Length * 30 + 8;
+                var cp = new Panel { BackColor = Ui.Surface, Bounds = new Rectangle(0, y, 620, h) };
+                cp.Controls.Add(new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Accent, BackColor = Ui.Surface, Location = new Point(16, 10), Size = new Size(588, 24), UseMnemonic = false });
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    cp.Controls.Add(new Label { Text = rows[i][0], Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Ui.Surface, Location = new Point(16, 40 + i * 30), Size = new Size(150, 24), UseMnemonic = false });
+                    bool has = rows[i][1] != null;
+                    cp.Controls.Add(new Label { Text = has ? rows[i][1] : "Not shared yet", Font = Ui.Base, ForeColor = has ? Ui.Text : Ui.Muted, BackColor = Ui.Surface, Location = new Point(172, 40 + i * 30), Size = new Size(432, 24), UseMnemonic = false, AutoEllipsis = true });
+                }
+                comBody.Controls.Add(cp);
+                y += h + 12;
+            };
+            Func<char, string> dev = k => { var l = u.Gear.Where(x => x.Length > 1 && x[0] == k).Select(x => x.Substring(1)).ToArray(); return l.Length == 0 ? null : string.Join(", ", l); };
+            card("DEVICES", new[] { new[] { "Mouse", dev('m') }, new[] { "Keyboard", dev('k') }, new[] { "Controller", dev('c') }, new[] { "Monitor", dev('d') } });
+            card("MOUSE SETTINGS", new[] { new[] { "DPI", (string)null }, new[] { "Polling rate", (string)null }, new[] { "Sensitivity", (string)null } });
+            card("DISPLAY AND PC", new[] { new[] { "Monitor Hz", (string)null }, new[] { "PC specs", (string)null } });
+            comBody.Controls.Add(new Label { Text = "Only the devices are shared so far. DPI, polling rate and the rest show up once members send them.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, y), Size = new Size(620, 40), UseMnemonic = false });
+            comBody.Controls.Add(new Label { Text = " ", Location = new Point(0, y + 60), Size = new Size(10, 10) });
+            comBody.ResumeLayout();
+            comBody.AutoScrollPosition = new Point(0, 0);
+        }
         // How many people Axiontune reaches, from GitHub (only on the PC that publishes): Axiontune itself doesn't report
         // who uses it, so this is the download count of every release and the visitors of the GitHub page (last 14 days).
         void RefreshUsers()
@@ -27360,7 +27547,7 @@ namespace MouseSettingsApp
 
         void SelectPage(int index)
         {
-            bool held = Visible && IsHandleCreated && WindowState != FormWindowState.Minimized;
+            bool held = Visible && IsHandleCreated && WindowState != FormWindowState.Minimized && !snapping;   // a screenshot run holds drawing itself
             if (held) HoldDrawing(this);
             try { SelectPageCore(index); }
             finally { if (held) DrawNow(this); }
@@ -29393,7 +29580,7 @@ namespace MouseSettingsApp
 
         void BuildGameSirButtons(Panel p)
         {
-            gsPanel = new Panel { Bounds = new Rectangle(0, 44, 662, 538), Visible = false };
+            gsPanel = new Panel { Bounds = new Rectangle(0, 44, 640, 530), Visible = false };   // ends above the page bottom, so the page has no scroll bar taking width from the right side
             p.Controls.Add(gsPanel);
             gsPanel.Controls.Add(new Label { Text = "Profile", Font = Ui.Bold, Location = new Point(0, 9), Size = new Size(70, 26) });
             gsProfileBtns = new Button[4];
@@ -29401,16 +29588,16 @@ namespace MouseSettingsApp
             {
                 int prof = i + 1;
                 // wide enough for "Profile 3 (in use)"
-                var b = Ui.MakeButton("Profile " + prof, new Rectangle(74 + i * 146, 0, 140, 40), false);
+                var b = Ui.MakeButton("Profile " + prof, new Rectangle(74 + i * 142, 0, 136, 40), false);
                 b.Click += delegate { if (!gsBusy && gsProfile != prof) LoadGameSirButtons(prof); };
                 gsProfileBtns[i] = b;
                 gsPanel.Controls.Add(b);
             }
-            gsInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 48), Size = new Size(650, 22), UseMnemonic = false };
+            gsInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 48), Size = new Size(636, 22), UseMnemonic = false };
             gsPanel.Controls.Add(gsInfo);
-            gsCard = new PadCard { Bounds = new Rectangle(0, 74, 662, 150) };
+            gsCard = new PadCard { Bounds = new Rectangle(0, 74, 640, 150) };
             gsPanel.Controls.Add(gsCard);
-            gsChips = new GsChips { Bounds = new Rectangle(0, 232, 662, 196) };
+            gsChips = new GsChips { Bounds = new Rectangle(0, 232, 640, 196) };
             gsChips.Changed += delegate { UpdateGsDirty(); };
             gsPanel.Controls.Add(gsChips);
 
@@ -29418,9 +29605,9 @@ namespace MouseSettingsApp
             gsRumble = new FlatCombo { Location = new Point(74, 438), Width = 110 };
             gsRumble.SelectedIndexChanged += delegate { if (gsFilling || gsEdit == null || gsRumble.SelectedIndex < 0) return; gsEdit.Rumble = gsRumbleSteps[gsRumble.SelectedIndex]; UpdateGsDirty(); };
             gsPanel.Controls.Add(gsRumble);
-            gsDpad = new ToggleSwitch { Text = "Lock d-pad diagonals", Font = Ui.Bold, Location = new Point(206, 440), Size = new Size(220, 28) };
+            gsDpad = new ToggleSwitch { Text = "Lock d-pad diagonals", Font = Ui.Bold, Location = new Point(196, 440), Size = new Size(214, 28) };
             gsDpad.CheckedChanged += delegate { if (gsFilling || gsEdit == null) return; gsEdit.DpadLock = gsDpad.Checked; UpdateGsDirty(); };
-            gsAbxy = new ToggleSwitch { Text = "Swap A/B and X/Y", Font = Ui.Bold, Location = new Point(440, 440), Size = new Size(222, 28) };
+            gsAbxy = new ToggleSwitch { Text = "Swap A/B and X/Y", Font = Ui.Bold, Location = new Point(418, 440), Size = new Size(222, 28) };
             gsAbxy.CheckedChanged += delegate { if (gsFilling || gsEdit == null) return; gsEdit.AbxySwap = gsAbxy.Checked; UpdateGsDirty(); };
             gsPanel.Controls.Add(gsDpad);
             gsPanel.Controls.Add(gsAbxy);
@@ -30127,7 +30314,7 @@ namespace MouseSettingsApp
     }
 
     // ------------------------------------------------------------------ Updates
-    // Checks an online folder for a newer GearDeck. The folder holds update.txt:
+    // Checks an online folder for a newer Axiontune. The folder holds update.txt:
     //   version=1.5
     //   notes=What changed
     //   GearDeck.cs=<sha256>
@@ -30138,7 +30325,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.61";
+        public const string Version = "2.0.66";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Preview builds: the maker can send a new version to chosen members first. Everyone else keeps the normal version.";
         // Where updates come from; options.txt "updateurl" overrides it.
@@ -30570,7 +30757,7 @@ namespace MouseSettingsApp
         }
 
         // The Discord name is also the name on the user list (letters, numbers and - only); nothing else is sent.
-        static void ClaimListName(string id, string name)
+        public static void ClaimListName(string id, string name)
         {
             if (Store.CountOff) return;
             string n = Regex.Replace(name ?? "", "[^A-Za-z0-9-]", "");
@@ -31349,29 +31536,31 @@ namespace MouseSettingsApp
         }
 
         // ---- installed games
-        public static List<string> InstalledGames()
+        public static List<string> InstalledGames(bool deep = false)
         {
             var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (deep) { try { foreach (var n in DeepGames()) names.Add(n); } catch { } }   // "Find missing games": also look in every launcher's own records and game folders
             try { foreach (var n in SteamGames()) names.Add(n); } catch { }
             try { foreach (var n in EpicGames()) names.Add(n); } catch { }
-            try { foreach (var gm in GameNet.Games) if (GameNet.Installed(gm)) names.Add(gm.Name); } catch { }
+            try { foreach (var gm in GameNet.Games) if (gm.Paths.Any(IsReal)) names.Add(gm.Name); } catch { }
+            try { foreach (var n in WindowsGameList()) names.Add(n); } catch { }
             try { foreach (var n in OtherGames()) names.Add(n); } catch { }
             // the same game from two places shows once: "VALORANT" and "Valorant", "Tom Clancy's Rainbow Six® Siege" and
             // "Rainbow Six Siege", "Overwatch" and "Overwatch 2" (Steam, the launcher and Windows' app list all name it)
             var kept = new List<KeyValuePair<string, string>>();
-            foreach (var raw in names.Select(x => x.Trim()).OrderBy(x => GameKey(x).Length).ThenBy(x => x.Length))
+            foreach (var raw in names.Select(x => x.Trim()).OrderByDescending(x => GameKey(x).Length).ThenByDescending(x => x.Contains(' ')).ThenByDescending(x => x.Any(char.IsUpper)).ThenBy(x => x.Length))
             {
                 if (NotGame.IsMatch(raw) || NotAGame.IsMatch(raw)) continue;   // launchers, Steam itself, shader caches
                 string n = raw, k = GameKey(n);
                 if (Regex.IsMatch(k, @"^(mw\d+|cod\d*|bo\d+|blackops\d*|warzone)$")) { n = "Call of Duty"; k = GameKey(n); }   // Call of Duty's own folder names
                 if (k.Length == 0) continue;
-                if (kept.Any(o => o.Value == k || (o.Value.Length >= 6 && k.Contains(o.Value)) || (k.Length >= 6 && o.Value.Contains(k)))) continue;
+                if (kept.Any(o => o.Value == k || (o.Value.Length >= 6 && k.Contains(o.Value)) || (k.Length >= 6 && o.Value.Contains(k)) || (k.Length >= 4 && o.Value.StartsWith(k)))) continue;
                 kept.Add(new KeyValuePair<string, string>(n, k));
             }
             return kept.Select(x => x.Key).ToList();
         }
 
-        static readonly Regex NotAGame = new Regex(@"^steam$|shader|riot client|^riot\b|vanguard|launcher|battle\.net|^ea app$|ubisoft connect|epic games|^xbox\b|gamesave|easyanticheat|battleye|^directx|^vc_?redist|wallpaper engine", RegexOptions.IgnoreCase);
+        static readonly Regex NotAGame = new Regex(@"\bapi\b|riotgamesapi|\bservices?\b|helper|overlay|anti-?cheat|crash|^social club|^ea desktop|^ea app|^ea$|^ea (launcher|play|games? launcher)|^origin$|^origin\b.*(client|launcher)|ubisoft connect|^uplay|epic games launcher|gog galaxy|galaxy client|battle\.net|rockstar games launcher|riot client|^steam$|social club|wallpaper|rockstar games launcher|redistribut|runtime|framework|visual c\+\+|\.net\b|physx|nvidia|geforce|\bdriver|updater|installer|uninstall|bug ?report|crash ?(report|handler)|soundtrack|\bost$|artbook|dedicated server|\bsdk\b|authoring|\bmod tools?\b|workshop tools|benchmark|^obs\b|discord|\bvr (tools|runtime)|oculus|openxr|^steam$|shader|riot client|^riot\b|vanguard|launcher|battle\.net|^ea app$|ubisoft connect|epic games|^xbox\b|gamesave|easyanticheat|battleye|^directx|^vc_?redist|wallpaper engine", RegexOptions.IgnoreCase);
 
         // A game's name boiled down for matching: no symbols, case, publisher prefix or edition words.
         public static string GameKey(string name)
@@ -31401,9 +31590,19 @@ namespace MouseSettingsApp
                 if (!Directory.Exists(apps)) continue;
                 foreach (var f in Directory.GetFiles(apps, "appmanifest_*.acf"))
                 {
-                    string name = null;
-                    try { var m = Regex.Match(File.ReadAllText(f), "\"name\"\\s+\"([^\"]+)\""); if (m.Success) name = m.Groups[1].Value; } catch { }
-                    if (!string.IsNullOrEmpty(name) && !NotGame.IsMatch(name)) yield return name;
+                    string name = null, dirName = null; int flags = 0;
+                    try
+                    {
+                        string txt = File.ReadAllText(f);
+                        var m = Regex.Match(txt, "\"name\"\\s+\"([^\"]+)\""); if (m.Success) name = m.Groups[1].Value;
+                        var d = Regex.Match(txt, "\"installdir\"\\s+\"([^\"]+)\""); if (d.Success) dirName = d.Groups[1].Value;
+                        var sf = Regex.Match(txt, "\"StateFlags\"\\s+\"(\\d+)\""); if (sf.Success) int.TryParse(sf.Groups[1].Value, out flags);
+                    }
+                    catch { }
+                    // fully installed (flag 4) and its program really in the library's common folder: not just owned or half downloaded
+                    if (string.IsNullOrEmpty(name) || NotGame.IsMatch(name) || string.IsNullOrEmpty(dirName) || (flags & 4) == 0) continue;
+                    if (!ExeIn(Path.Combine(lib, "steamapps", "common", dirName))) continue;
+                    yield return name;
                 }
             }
         }
@@ -31418,7 +31617,7 @@ namespace MouseSettingsApp
                 using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\GOG.com\Games"))
                     if (k != null)
                         foreach (var id in k.GetSubKeyNames())
-                            using (var gk = k.OpenSubKey(id)) { var n = gk == null ? null : gk.GetValue("gameName") as string; if (!string.IsNullOrEmpty(n)) list.Add(n); }
+                            using (var gk = k.OpenSubKey(id)) { var n = gk == null ? null : gk.GetValue("gameName") as string; if (!string.IsNullOrEmpty(n) && ExeIn(gk.GetValue("path") as string)) list.Add(n); }
             }
             catch { }
             try
@@ -31428,7 +31627,7 @@ namespace MouseSettingsApp
                     if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
                     string xg = Path.Combine(d.RootDirectory.FullName, "XboxGames");
                     if (Directory.Exists(xg))
-                        foreach (var dir in Directory.GetDirectories(xg)) { string n = Path.GetFileName(dir); if (!Regex.IsMatch(n, "^GameSave|^Content$", RegexOptions.IgnoreCase)) list.Add(n); }
+                        foreach (var dir in Directory.GetDirectories(xg)) { string n = Path.GetFileName(dir); if (!Regex.IsMatch(n, "^GameSave|^Content$", RegexOptions.IgnoreCase) && ExeIn(dir)) list.Add(n); }
                 }
             }
             catch { }
@@ -31447,12 +31646,174 @@ namespace MouseSettingsApp
                                         if (ak == null) continue;
                                         string n = ak.GetValue("DisplayName") as string, pb = ak.GetValue("Publisher") as string;
                                         if (string.IsNullOrEmpty(n) || string.IsNullOrEmpty(pb) || !pub.IsMatch(pb) || notApp.IsMatch(n) || NotGame.IsMatch(n)) continue;
+                                        if (!IsReal(ak.GetValue("InstallLocation") as string) && !IsReal(((ak.GetValue("DisplayIcon") as string) ?? "").Split(',')[0])) continue;   // removed games leave their entry behind
                                         list.Add(n.Trim());
                                     }
                     }
                     catch { }
                 }
             return list;
+        }
+
+        // A game counts as installed only when its program file is really on disk: a folder alone is not enough (launchers leave
+        // empty shells, uninstalled games leave settings behind, Windows keeps entries for games that were removed).
+        static readonly Regex NotTheGameExe = new Regex(@"unins|crash|vc_?redist|dxsetup|setup|redist|handler|report|helper|installer|^bootstrap|eac|easyanticheat|battleye", RegexOptions.IgnoreCase);
+        static bool ExeIn(string dir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+                foreach (var f in Directory.EnumerateFiles(dir, "*.exe", SearchOption.AllDirectories))
+                    if (!NotTheGameExe.IsMatch(Path.GetFileNameWithoutExtension(f))) return true;
+            }
+            catch { }
+            return false;
+        }
+        static bool IsReal(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path)) return false;
+                path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')).Replace('/', '\\');
+                if (File.Exists(path)) return path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+                return ExeIn(path);
+            }
+            catch { return false; }
+        }
+
+        // The game's name from where its program sits: the folder right under a library folder ("...\common\Rust\RustClient.exe" -> Rust),
+        // else the first folder up that is not a generic one (bin, Win64, retail ...). Programs that are not games give nothing.
+        static string NameFromExe(string exe)
+        {
+            string file = Path.GetFileNameWithoutExtension(exe);
+            if (Regex.IsMatch(file, @"^(javaw?|python\w*|dotnet|chrome|msedge|firefox|opera|brave|discord|obs\d*|steam\w*|epicgameslauncher|wallpaper\d*|ui32|launcher|cmd|powershell|node|code|explorer)$", RegexOptions.IgnoreCase)) return null;
+            var parts = exe.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (parts.Count < 3) return null;
+            string[] lib = { "common", "epic games", "games", "xboxgames", "gog games", "ea games", "riot games", "origin games" };
+            for (int i = parts.Count - 2; i >= 1; i--)
+                if (lib.Contains(parts[i - 1].ToLowerInvariant()) && !Regex.IsMatch(parts[i], @"^(launcher|common files)$", RegexOptions.IgnoreCase)) return parts[i];
+            var generic = new Regex(@"^(bin\d*|binaries|win(dows)?(64|32)?|x64|x86|retail|_retail_|release|shipping|game|client|app|application|downloaded|versions?|version-.*|multiexe|program files.*|runtime)$", RegexOptions.IgnoreCase);
+            for (int i = parts.Count - 2; i >= 1; i--)
+            {
+                if (generic.IsMatch(parts[i])) continue;
+                if (parts[i].EndsWith(":") ) return null;
+                return parts[i];
+            }
+            return null;
+        }
+
+        // "Find missing games": looks wider than the normal check, on any PC and with nothing assumed. Launchers' own records
+        // (Ubisoft Connect, EA app, Riot, Warframe) plus every game folder in the usual library places on every fixed drive.
+        static IEnumerable<string> DeepGames()
+        {
+            var list = new List<string>();
+            foreach (var hive in new[] { RegistryView.Registry64, RegistryView.Registry32 })
+            {
+                // Ubisoft Connect: one key per installed game, with its folder
+                try
+                {
+                    using (var bk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, hive))
+                    using (var k = bk.OpenSubKey(@"SOFTWARE\Ubisoft\Launcher\Installs"))
+                        if (k != null)
+                            foreach (var id in k.GetSubKeyNames())
+                                using (var gk = k.OpenSubKey(id))
+                                {
+                                    string dir = gk == null ? null : gk.GetValue("InstallDir") as string;
+                                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) list.Add(Path.GetFileName(dir.TrimEnd('\\', '/')));
+                                }
+                }
+                catch { }
+                // EA app / Origin: one key per game
+                try
+                {
+                    using (var bk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, hive))
+                    using (var k = bk.OpenSubKey(@"SOFTWARE\EA Games"))
+                        if (k != null) foreach (var n in k.GetSubKeyNames()) list.Add(n);
+                }
+                catch { }
+            }
+            // game folders: the usual library places on every fixed drive (and Program Files)
+            var places = new[] { "Games",   // (Steam's own folders are read from its manifests, not from folder names)
+                "Epic Games", "Program Files\\Epic Games", "Program Files (x86)\\Epic Games", "EpicGames", "XboxGames", "GOG Games", "GOG Galaxy\\Games",
+                "Program Files (x86)\\GOG Galaxy\\Games", "Program Files\\EA Games", "Program Files (x86)\\EA Games", "EA Games", "Program Files\\Electronic Arts", "Program Files (x86)\\Origin Games",
+                "Program Files\\Ubisoft\\Ubisoft Game Launcher\\games", "Program Files (x86)\\Ubisoft\\Ubisoft Game Launcher\\games", "Ubisoft Game Launcher\\games",
+                "Riot Games", "Program Files\\Riot Games", "Rockstar Games", "Program Files\\Rockstar Games", "Battle.net Games", "Program Files (x86)\\Battle.net\\Games", "Blizzard Games" };
+            var skip = new Regex(@"launcher|^ea desktop|^ea app|^origin$|^gog galaxy|galaxy client|redist|common files|crashreport|^battle\.net$|^riot client$|epic online|directx|^content$|^gamesave|^__|^\.|installer|^uplay$|^overlay$", RegexOptions.IgnoreCase);
+            foreach (var d in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                    foreach (var place in places)
+                    {
+                        string root = Path.Combine(d.RootDirectory.FullName, place);
+                        if (!Directory.Exists(root)) continue;
+                        foreach (var dir in Directory.GetDirectories(root))
+                        {
+                            string n = Path.GetFileName(dir);
+                            if (skip.IsMatch(n)) continue;
+                            bool hasExe = false;
+                            try { hasExe = Directory.EnumerateFiles(dir, "*.exe", SearchOption.TopDirectoryOnly).Any() || Directory.EnumerateDirectories(dir).Any(sd => Directory.EnumerateFiles(sd, "*.exe").Any()); } catch { }
+                            if (hasExe) list.Add(n);
+                        }
+                    }
+                }
+                catch { }
+            }
+            return list;
+        }
+
+        // Windows' own list of the games it has seen run (Game Bar / Game Mode): any game from any launcher or none at all.
+        // Only entries whose program is still on disk (it keeps entries for games that were removed).
+        static IEnumerable<string> WindowsGameList()
+        {
+            var list = new List<string>();
+            using (var k = Registry.CurrentUser.OpenSubKey(@"System\GameConfigStore\Children"))
+                if (k != null)
+                    foreach (var sub in k.GetSubKeyNames())
+                        using (var gk = k.OpenSubKey(sub))
+                        {
+                            string exe = gk == null ? null : gk.GetValue("MatchedExeFullPath") as string;
+                            if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) continue;
+                            string n = KnownNameOf(exe) ?? SteamNameOf(exe) ?? NameFromExe(exe);
+                            if (!string.IsNullOrEmpty(n)) list.Add(n);
+                        }
+            return list;
+        }
+
+        // The name Axiontune already knows a game by (from its program's file name, e.g. r5apex_dx12.exe -> Apex Legends).
+        static string KnownNameOf(string exe)
+        {
+            try
+            {
+                string f = Path.GetFileName(exe);
+                foreach (var gm in GameNet.Games) if (gm.Exes.Any(e => string.Equals(e, f, StringComparison.OrdinalIgnoreCase))) return gm.Name;
+            }
+            catch { }
+            return null;
+        }
+
+        // A program inside a Steam library is named the way Steam names it (its manifest); one Steam doesn't list is left out
+        // (a folder from an old game version, for example). null when it isn't in a Steam library at all.
+        static string SteamNameOf(string exe)
+        {
+            int i = exe.IndexOf(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase);
+            if (i < 0) return null;
+            string lib = exe.Substring(0, i), rest = exe.Substring(i + @"\steamapps\common\".Length);
+            int s = rest.IndexOf('\\');
+            string dir = s > 0 ? rest.Substring(0, s) : rest;
+            try
+            {
+                foreach (var f in Directory.GetFiles(Path.Combine(lib, "steamapps"), "appmanifest_*.acf"))
+                {
+                    string txt = File.ReadAllText(f);
+                    var d = Regex.Match(txt, "\"installdir\"\\s+\"([^\"]+)\"");
+                    if (d.Success && string.Equals(d.Groups[1].Value, dir, StringComparison.OrdinalIgnoreCase))
+                    { var m = Regex.Match(txt, "\"name\"\\s+\"([^\"]+)\""); return m.Success ? m.Groups[1].Value : null; }
+                }
+            }
+            catch { }
+            return "";   // in a Steam library but not in any manifest: not a game Steam has installed
         }
 
         static IEnumerable<string> EpicGames()
@@ -31462,8 +31823,15 @@ namespace MouseSettingsApp
             foreach (var f in Directory.GetFiles(dir, "*.item"))
             {
                 string name = null;
-                try { var m = Regex.Match(File.ReadAllText(f), "\"DisplayName\"\\s*:\\s*\"([^\"]+)\""); if (m.Success) name = m.Groups[1].Value; } catch { }
-                if (!string.IsNullOrEmpty(name) && !NotGame.IsMatch(name)) yield return name;
+                string loc = null;
+                try
+                {
+                    string txt = File.ReadAllText(f);
+                    var m = Regex.Match(txt, "\"DisplayName\"\\s*:\\s*\"([^\"]+)\""); if (m.Success) name = m.Groups[1].Value;
+                    var l = Regex.Match(txt, "\"InstallLocation\"\\s*:\\s*\"([^\"]+)\""); if (l.Success) loc = l.Groups[1].Value.Replace(@"\\", @"\");
+                }
+                catch { }
+                if (!string.IsNullOrEmpty(name) && !NotGame.IsMatch(name) && ExeIn(loc)) yield return name;
             }
         }
 
@@ -31527,6 +31895,7 @@ namespace MouseSettingsApp
                 foreach (var sg in new[] { new[] { "Team Fortress 2", "Team Fortress 2", "tf" }, new[] { "Garry's Mod", "GarrysMod", "garrysmod" }, new[] { "Left 4 Dead 2", "Left 4 Dead 2", "left4dead2" }, new[] { "Counter-Strike: Global Offensive", "Counter-Strike Global Offensive", "csgo" } })
                     add(sg[0], newest(libs.Select(l => Path.Combine(l, @"steamapps\common\" + sg[1] + @"\" + sg[2] + @"\cfg\video.txt"))));
             }
+            add("Warframe", Path.Combine(local, @"Warframe\EE.cfg"));
             add("Skyrim Special Edition", Path.Combine(docs, @"My Games\Skyrim Special Edition\SkyrimPrefs.ini"));
             add("Skyrim", Path.Combine(docs, @"My Games\Skyrim\SkyrimPrefs.ini"));
             add("Fallout 4", Path.Combine(docs, @"My Games\Fallout4\Fallout4Prefs.ini"));
@@ -31747,6 +32116,12 @@ namespace MouseSettingsApp
                 kind = 6;   // Rust
                 foreach (var k in new[] { "effects.motionblur", "effects.ao", "effects.bloom", "effects.lensdirt", "effects.sharpen" }) add(k, "False");
             }
+            else if (f == "ee.cfg")
+            {
+                kind = 2;   // Warframe: Graphics.Key=Value lines (only settings already in the file are touched)
+                add("Graphics.VSync", "0|false");
+                if (s.Tier <= 1) { add("Graphics.GPUParticlesQuality", "GPQ_LOW"); add("Graphics.LimitShadowmapsUpdates", "1"); }
+            }
             else if (f == "options.txt")
             {
                 kind = 3;   // Minecraft (Bedrock and Java)
@@ -31830,6 +32205,7 @@ namespace MouseSettingsApp
             else if (g.Contains("overwatch")) { t.Add("Reduce buffering: On"); t.Add("Render scale: 100%"); t.Add("Local fog detail: Low"); }
             else if (g.Contains("rainbow six")) { t.Add("Use the Vulkan version if it runs better for you"); t.Add("Render scaling: 100"); t.Add("LOD quality: Medium"); }
             else if (g.Contains("league of legends")) { t.Add("Frame rate cap: Uncapped or " + (s.Hz > 1 ? s.Hz * 2 + "" : "240")); t.Add("Wait for vertical sync: Off"); }
+            else if (g.Contains("warframe")) { t.Add("Dynamic resolution / upscaling: " + (s.Tier >= 2 ? "Quality" : "Balanced")); t.Add("Particle quality: " + (s.Tier >= 2 ? "Medium" : "Low")); t.Add("Vertical sync: Off; frame limit: your refresh rate"); }
             else if (g.Contains("roblox")) { t.Add("Graphics mode: Manual, quality " + new[] { "3", "5", "7", "9" }[s.Tier]); }
             else if (g.Contains("rust")) { t.Add("Graphics quality: " + new[] { "1", "2", "3", "4" }[s.Tier]); t.Add("Grass displacement and shadows: Off"); }
             else if (g.Contains("battlefield")) { t.Add("Future frame rendering: On"); t.Add("Terrain and mesh quality: Low"); }
@@ -31880,19 +32256,21 @@ namespace MouseSettingsApp
                 setup = new Label { Location = new Point(14, 38), Size = new Size(634, 60), Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false, Text = "Looking at your PC and games..." };
                 pc.Controls.AddRange(new Control[] { badge, setup });
                 // One button does every game; Put back all undoes it
-                apply = Ui.MakeButton("Optimize all games", new Rectangle(0, 114, 240, 46), true);
-                undo = Ui.MakeButton("Put back all", new Rectangle(248, 114, 160, 46), false);
-                note = new Label { Location = new Point(420, 112), Size = new Size(242, 50), Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false };
+                apply = Ui.MakeButton("Optimize all games", new Rectangle(0, 114, 210, 46), true);
+                undo = Ui.MakeButton("Put back all", new Rectangle(218, 114, 130, 46), false);
+                note = new Label { Location = new Point(0, 164), Size = new Size(662, 22), Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false, AutoEllipsis = true };
                 // Your games: a tile for each, with what Axiontune can do for it
-                var gc = new CardPanel { Bounds = new Rectangle(0, 170, 662, 406), Title = "Your games" };
+                var gc = new CardPanel { Bounds = new Rectangle(0, 190, 662, 386), Title = "Your games" };
                 list = new GameList { Bounds = new Rectangle(12, 38, 638, 214) };
                 list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : 0) : GameAdvisor.HasBackup(path) ? 2 : 1; };
                 list.Picked += i => { if (i + 1 < pick.Items.Count) pick.SelectedIndex = i + 1; };
                 pick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false };   // keeps the picked game; not shown
-                text = new TextBox { Location = new Point(12, 260), Size = new Size(638, 134), Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = Ui.Small, BackColor = Ui.Page, ForeColor = Ui.Text };
+                text = new TextBox { Location = new Point(12, 260), Size = new Size(638, 114), Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = Ui.Small, BackColor = Ui.Page, ForeColor = Ui.Text };
+                findBtn = Ui.MakeButton("Find missing games", new Rectangle(356, 114, 306, 46), true);   // big and bright: one button, next to the other two
+                findBtn.Click += delegate { if (scanning) return; findBtn.Enabled = false; findBtn.Text = "Looking..."; note.Text = "Looking in every launcher and game folder..."; Reload(true); };
                 gc.Controls.AddRange(new Control[] { list, Ui.Framed(text) });
                 copy = null;
-                Controls.AddRange(new Control[] { pc, apply, undo, note, gc });
+                Controls.AddRange(new Control[] { pc, apply, undo, findBtn, note, gc });
             }
             else
             {
@@ -31923,18 +32301,29 @@ namespace MouseSettingsApp
             Shown += delegate { if (TopLevel) Begin(); };
         }
 
-        bool started;
+        bool started, scanning;
+        Button findBtn;
         public void Begin()
         {
             if (started) return;
             started = true;
+            Reload(false);
+        }
+
+        // deep: "Find missing games" (also looks in every launcher's records and game folders), then says what is new.
+        void Reload(bool deep)
+        {
+            if (scanning) return;
+            scanning = true;
             {
                 List<string> games = null;
                 Dictionary<string, string> found = null;
+                var before = list != null ? new HashSet<string>(list.Names, StringComparer.OrdinalIgnoreCase) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                bool refresh = deep;
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    try { s = GameAdvisor.ReadSetup(); } catch { s = new GameAdvisor.Setup(); }
-                    try { games = GameAdvisor.InstalledGames(); } catch { games = new List<string>(); }
+                    if (s == null || !deep) { try { s = GameAdvisor.ReadSetup(); } catch { s = new GameAdvisor.Setup(); } }
+                    try { games = GameAdvisor.InstalledGames(deep); } catch { games = new List<string>(); }
                     try { found = GameAdvisor.UnrealConfigs(); } catch { found = new Dictionary<string, string>(); }
                     // an Unreal settings folder ("FortniteGame") goes with the installed game it belongs to, else it's listed on its own
                     Func<string, string> norm = GameAdvisor.GameKey;
@@ -31942,11 +32331,26 @@ namespace MouseSettingsApp
                     {
                         string k = norm(kv.Key);
                         string match = k.Length < 3 ? null : games.FirstOrDefault(gm => { string n = norm(gm); return n == k || (n.Length >= 4 && (n.Contains(k) || k.Contains(n))); });
-                        if (match == null) { games.Add(kv.Key); match = kv.Key; }
+                        if (match == null) continue;   // a settings file alone is not an installed game (uninstalled games leave them behind)
                         configs[match] = kv.Value;
                     }
                     games.Sort(StringComparer.OrdinalIgnoreCase);
-                    try { BeginInvoke((Action)(() => Fill(games))); } catch { }
+                    try
+                    {
+                        BeginInvoke((Action)(() =>
+                        {
+                            scanning = false;
+                            Fill(games);
+                            if (findBtn != null) { findBtn.Enabled = true; findBtn.Text = "Find missing games"; }
+                            if (refresh)
+                            {
+                                var added = games.Where(g => !before.Contains(g)).ToList();
+                                note.Text = added.Count == 0 ? "No new games found. Everything on this PC is already listed."
+                                    : added.Count + " new game" + (added.Count == 1 ? "" : "s") + " found: " + string.Join(", ", added.Take(4).ToArray()) + (added.Count > 4 ? " and " + (added.Count - 4) + " more." : ".");
+                            }
+                        }));
+                    }
+                    catch { scanning = false; }
                 });
             }
         }

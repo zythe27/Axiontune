@@ -1,4 +1,4 @@
-# Starts the Axiontune app. The app itself is in the .cs file next to this one with the same name (Axiontune.cs; GearDeck.cs in older copies).
+﻿# Starts the Axiontune app. The app itself is in the .cs file next to this one with the same name (Axiontune.cs; GearDeck.cs in older copies).
 # It is built into an .exe of the same name in this folder (again only when the code changes), so Windows and Task Manager show
 # Axiontune with its own name and icon. If the .exe can't be built or started, Axiontune runs inside this PowerShell.
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -37,7 +37,7 @@ function Get-AppExe {
         $cp.TreatWarningsAsErrors = $false
         $cp.CompilerOptions = '/target:winexe /optimize+'
         if (Test-Path $ico) { $cp.CompilerOptions += ' /win32icon:"' + $ico + '"' }
-        foreach ($r in 'System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
+        foreach ($r in 'System.dll', 'System.Core.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll', 'System.Management.dll') { [void]$cp.ReferencedAssemblies.Add($r) }
         $res = (New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromFile($cp, $code)
         if ($res.Errors.HasErrors -or -not (Test-Path $tmp)) { Remove-Item $tmp -ErrorAction SilentlyContinue; return $null }
 
@@ -79,7 +79,7 @@ if ($exe) {
 }
 
 try {
-    Add-Type -Path $code -ReferencedAssemblies System.Windows.Forms, System.Drawing -WarningAction SilentlyContinue -ErrorAction Stop
+    Add-Type -Path $code -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Management -WarningAction SilentlyContinue -ErrorAction Stop
 } catch {
     $first = $_.Exception.Message
     # An update that doesn't start: go back to the previous version kept as .bak.
@@ -88,7 +88,7 @@ try {
     if (Test-Path $backup) {
         try {
             Copy-Item $backup $code -Force
-            Add-Type -Path $code -ReferencedAssemblies System.Windows.Forms, System.Drawing -WarningAction SilentlyContinue -ErrorAction Stop
+            Add-Type -Path $code -ReferencedAssemblies System.Windows.Forms, System.Drawing, System.Management -WarningAction SilentlyContinue -ErrorAction Stop
             $ok = $true
         } catch { }
     }
