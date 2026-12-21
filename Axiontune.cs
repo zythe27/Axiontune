@@ -11120,6 +11120,33 @@ namespace MouseSettingsApp
 
     // ------------------------------------------------------------------ Saving to disk
     // BIOS card on Your PC: reads the board and BIOS (never changes or flashes anything) and says how old the BIOS is.
+    // WMI read through reflection: the update safety build (older copies too) only references a few system DLLs,
+    // so System.Management must not be a compile-time reference.
+    static class Wmi
+    {
+        public static List<Dictionary<string, string>> Query(string query, params string[] props)
+        {
+            var res = new List<Dictionary<string, string>>();
+            var asm = System.Reflection.Assembly.Load("System.Management, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a");
+            var st = asm.GetType("System.Management.ManagementObjectSearcher", true);
+            object s = Activator.CreateInstance(st, new object[] { query });
+            try
+            {
+                var coll = st.GetMethod("Get", Type.EmptyTypes).Invoke(s, null) as System.Collections.IEnumerable;
+                foreach (object o in coll)
+                {
+                    var item = o.GetType().GetProperty("Item", new[] { typeof(string) });
+                    var d = new Dictionary<string, string>();
+                    foreach (var p in props) d[p] = Convert.ToString(item.GetValue(o, new object[] { p }), System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                    res.Add(d);
+                    var disp = o as IDisposable; if (disp != null) disp.Dispose();
+                }
+            }
+            finally { var ds = s as IDisposable; if (ds != null) ds.Dispose(); }
+            return res;
+        }
+    }
+
     static class BiosCheck
     {
         public class Result
@@ -11135,20 +11162,18 @@ namespace MouseSettingsApp
             var r = new Result();
             try
             {
-                using (var s = new System.Management.ManagementObjectSearcher("select Manufacturer, Product from Win32_BaseBoard"))
-                    foreach (System.Management.ManagementObject o in s.Get()) { r.Maker = Convert.ToString(o["Manufacturer"]).Trim(); r.Board = Convert.ToString(o["Product"]).Trim(); break; }
+                foreach (var o in Wmi.Query("select Manufacturer, Product from Win32_BaseBoard", "Manufacturer", "Product")) { r.Maker = o["Manufacturer"].Trim(); r.Board = o["Product"].Trim(); break; }
             }
             catch { }
             try
             {
-                using (var s = new System.Management.ManagementObjectSearcher("select SMBIOSBIOSVersion, ReleaseDate from Win32_BIOS"))
-                    foreach (System.Management.ManagementObject o in s.Get())
-                    {
-                        r.Version = Convert.ToString(o["SMBIOSBIOSVersion"]).Trim();
-                        string d = Convert.ToString(o["ReleaseDate"]);
-                        if (!string.IsNullOrEmpty(d)) { try { r.Date = System.Management.ManagementDateTimeConverter.ToDateTime(d); } catch { } }
-                        break;
-                    }
+                foreach (var o in Wmi.Query("select SMBIOSBIOSVersion, ReleaseDate from Win32_BIOS", "SMBIOSBIOSVersion", "ReleaseDate"))
+                {
+                    r.Version = o["SMBIOSBIOSVersion"].Trim();
+                    string d = o["ReleaseDate"];   // "20230815000000.000000+000"
+                    if (d.Length >= 8) { try { r.Date = new DateTime(int.Parse(d.Substring(0, 4)), int.Parse(d.Substring(4, 2)), int.Parse(d.Substring(6, 2))); } catch { } }
+                    break;
+                }
             }
             catch { }
             string m = r.Maker.ToLowerInvariant();
@@ -11396,15 +11421,16 @@ namespace MouseSettingsApp
             try
             {
                 string best = "";
-                using (var s = new System.Management.ManagementObjectSearcher("select Name from Win32_VideoController"))
-                    foreach (System.Management.ManagementObject o in s.Get())
+                {
+                    foreach (var o in Wmi.Query("select Name from Win32_VideoController", "Name"))
                     {
-                        string n = Convert.ToString(o["Name"]);
+                        string n = o["Name"];
                         if (string.IsNullOrEmpty(n) || n.IndexOf("Basic", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Remote", StringComparison.OrdinalIgnoreCase) >= 0) continue;
                         bool disc = n.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
                         if (best.Length == 0 || disc) best = n;
                         if (disc) break;
                     }
+                }
                 wmiName = best;
             }
             catch { }
@@ -30325,7 +30351,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.66";
+        public const string Version = "2.0.67";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Preview builds: the maker can send a new version to chosen members first. Everyone else keeps the normal version.";
         // Where updates come from; options.txt "updateurl" overrides it.
