@@ -4,7 +4,7 @@ Change and save your mouse, keyboard and controller settings on Windows, with on
 
 ## Download
 
-**[Download Axiontune.zip](https://github.com/zythe27/GearDeck/releases/latest/download/Axiontune.zip)**
+**[Download Axiontune.zip](https://github.com/zythe27/Axiontune/releases/latest/download/Axiontune.zip)**
 
 1. Right-click **Axiontune.zip**, choose **Properties**, tick **Unblock** at the bottom, and click **OK**.
 2. Right-click the zip again and choose **Extract All**.

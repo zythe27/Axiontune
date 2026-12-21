@@ -17,6 +17,6 @@ If you sign in with Discord, Axiontune receives only your Discord username/displ
 We don't sell or share your data, show ads, or track you across sites. Community is opt-in: "Show my setup in Community" is off by default. Only when you turn it on, your Discord name and the model names of your mouse, keyboard, controller and monitor are listed in the Community tab for everyone using Axiontune. Turn it off and you are removed from the list. Nothing else (DPI, PC name, files) is shown in profiles.
 
 ## Your choices
-Turn off "Count me", sign out, or uninstall Axiontune at any time. To ask about or remove a username, open an issue at https://github.com/zythe27/GearDeck/issues
+Turn off "Count me", sign out, or uninstall Axiontune at any time. To ask about or remove a username, open an issue at https://github.com/zythe27/Axiontune/issues
 
 This is plain-language text, not legal advice.

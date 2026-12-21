@@ -11,6 +11,6 @@ Axiontune is a free Windows app for mouse, keyboard, controller, game and PC set
 5. **Usernames.** If you pick a public username, don't use names that are offensive, misleading or belong to someone else. Names may be removed.
 6. **Liability.** To the extent the law allows, the maker is not liable for any loss or damage from using Axiontune.
 7. **Changes and ending.** Axiontune can change or stop at any time, and these terms can be updated; the date above shows the latest version. You can stop using it any time by uninstalling it.
-8. **Contact.** Open an issue at https://github.com/zythe27/GearDeck/issues
+8. **Contact.** Open an issue at https://github.com/zythe27/Axiontune/issues
 
 This is plain-language text, not legal advice.

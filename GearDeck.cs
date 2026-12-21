@@ -26526,8 +26526,8 @@ namespace MouseSettingsApp
             RunInBackground(() =>
             {
                 if (!File.Exists(gh)) return;
-                rel = GhApi(gh, "repos/zythe27/GearDeck/releases?per_page=100");
-                views = GhApi(gh, "repos/zythe27/GearDeck/traffic/views");
+                rel = GhApi(gh, "repos/zythe27/Axiontune/releases?per_page=100");
+                views = GhApi(gh, "repos/zythe27/Axiontune/traffic/views");
             }, () =>
             {
                 usersChecking = false;
@@ -30399,11 +30399,11 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.68";
+        public const string Version = "2.0.69";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Fixed: people who turn on Show my setup now appear in Community for everyone.";
         // Where updates come from; options.txt "updateurl" overrides it.
-        public const string DefaultFeed = "https://raw.githubusercontent.com/zythe27/GearDeck/main/";
+        public const string DefaultFeed = "https://raw.githubusercontent.com/zythe27/Axiontune/main/";
         // The app's files in the update place and the maker's folder: the Axiontune names (every copy before 1.8.81 looks
         // for those), or the Axiontune names once that place has them. This copy saves them under its own folder's names.
         static string[] FeedFiles(Func<string, bool> has)
