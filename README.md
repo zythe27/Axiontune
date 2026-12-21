@@ -12,7 +12,7 @@ Change and save your mouse, keyboard and controller settings on Windows, with on
 
 **Why step 1?** Windows marks downloaded files, and Smart App Control blocks downloaded files that aren't signed, like **Start Axiontune.cmd**. Axiontune is free and isn't signed. Unblocking the zip tells Windows you trust this download. If you skipped it, delete the extracted folder and start again from step 1.
 
-Axiontune updates itself: it checks for a new version when it starts and every few hours, and shows a bar with a **Restart to update** button when one is ready.
+Axiontune updates itself: it checks for a new version when it starts and about every hour, and shows a bar with a **Restart to update** button when one is ready.
 
 ## What it does
 
@@ -26,12 +26,23 @@ Axiontune updates itself: it checks for a new version when it starts and every f
 ## Faster PlayStation polling (optional)
 
 2K to 8K on a DualSense needs the hidusbf driver by SweetLow (signed by Battle Beaver Customs).
-Axiontune doesn't install it: follow Battle Beaver's guide at https://battlebeavercustoms.com/pages/overclocking,
-then pick the rate on Axiontune's **Controller > Polling test** tab.
+The driver doesn't come with Axiontune: download it from Battle Beaver at https://battlebeavercustoms.com/pages/overclocking.
+Then pick the rate on Axiontune's **Controller > Polling test** tab. If the driver isn't set up yet, Axiontune can install the one you downloaded. It asks you first, and so does Windows.
 
 ## Privacy
 
-Axiontune has no account of its own and no server of its own. You sign in with Discord (only your name and picture are requested, never your password or messages; no login token is kept). Your settings stay on your PC. It contacts the internet only to: check GitHub for updates, run the Cloudflare speed test, sign you in with Discord, and (only if "Count me" is on) add anonymous +1 counts, your Discord name for the user list, your gear's model names, and your mouse DPI and polling rate (rounded to common values) to a public counter service (abacus.jasoncameron.dev). The Community tab shows only these anonymous totals by model name. No PC name, IP you can choose, or personal files are sent by Axiontune. Turn "Count me" off to send nothing, and Sign out in Settings removes your Discord info from this PC. Full text: [Privacy Policy](PRIVACY.md) and [Terms of Service](TERMS.md).
+Axiontune has no server of its own, and your settings stay on your PC. You sign in with Discord: only your ID, name and picture are requested, never your password or messages, and no login token is kept.
+
+It contacts the internet to:
+
+- check GitHub for updates
+- run internet, ping and DNS speed tests, when you use them
+- sign you in with Discord
+- send the anonymous count, only while "Count me" is on (it starts on; turn it off on the App page). It sends +1 counts, your gear's model names, your mouse DPI and polling rate (rounded), a short form of your Discord name, and a scrambled code that counts your PC only once. They go to a public counter service (abacus.jasoncameron.dev).
+
+Your Discord name and gear models are shown to other people in the Community tab only if you turn on "Show my setup". Signing out on the App page removes your Discord info from this PC and your name from the list.
+
+Full text: [Privacy Policy](PRIVACY.md) and [Terms of Service](TERMS.md).
 
 ## Disclaimer
 

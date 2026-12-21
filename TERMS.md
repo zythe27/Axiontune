@@ -1,8 +1,8 @@
 # Axiontune Terms of Service
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
 
-Axiontune is a free Windows app for mouse, keyboard, controller, game and PC settings, with an optional Discord sign-in. By using it you agree to these terms.
+Axiontune is a free Windows app for mouse, keyboard, controller, game and PC settings, with a Discord sign-in. By using it you agree to these terms.
 
 1. **Free, as is.** Axiontune is provided "as is", without warranty of any kind. Changing system, driver, network, game or device settings can cause problems. You use it at your own risk and are responsible for your PC. Use the restore point and Undo options it offers.
 2. **Your use.** Use it only on PCs and devices you are allowed to change, and follow the terms of any game, service or platform you use it with (including Discord's Terms of Service). Don't use it to cheat, to harm others, or to break the law.
