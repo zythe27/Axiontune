@@ -18807,7 +18807,10 @@ namespace MouseSettingsApp
                 .Where(k => k.Product == null || (k.Product.IndexOf("Receiver", StringComparison.OrdinalIgnoreCase) < 0 &&
                                                   k.Product.IndexOf("Controller", StringComparison.OrdinalIgnoreCase) < 0))
                 .ToList();
-            var named = kbs.FirstOrDefault(k => !string.IsNullOrEmpty(k.Product));
+            // a mouse's macro buttons also show up as a "keyboard": pick the real keyboard first, never a device that is a mouse
+            var named = kbs.FirstOrDefault(k => k.LooksLikeKeyboard && !string.IsNullOrEmpty(k.Product)) ??
+                        kbs.FirstOrDefault(k => !k.LooksLikeMouse && !string.IsNullOrEmpty(k.Product));
+            if (named == null) kbs = kbs.Where(k => !k.LooksLikeMouse).ToList();
             if (named == null && kbs.Count == 0)
             {
                 kbLabel.Text = "Your keyboard: not found";
@@ -31689,9 +31692,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.103";
+        public const string Version = "2.0.104";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Two new Optimization switches: no Shift / Num Lock pop-ups in games, and Web results in Start search.";
+        public const string WhatsNew = "Fixed Community showing your mouse as your keyboard when a mouse and a keyboard are both Razer.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
