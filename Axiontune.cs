@@ -12625,6 +12625,7 @@ namespace MouseSettingsApp
         public static string GearSent { get { return Opt("gearsent"); } set { SetOpt("gearsent", value); } }
         public static string UserName { get { return Opt("username"); } set { SetOpt("username", value); } }
         // Maker only: list names of the members who get preview builds first (comma separated).
+        public static bool TestCopy { get { return Opt("testcopy") == "1"; } }
         public static string Testers { get { return Opt("testers"); } set { SetOpt("testers", value); } }
         public static string DiscordId { get { return Opt("discordid"); } set { SetOpt("discordid", value); } }
         public static string DiscordName { get { return Opt("discordname"); } set { SetOpt("discordname", value); } }
@@ -21621,11 +21622,11 @@ namespace MouseSettingsApp
         // levels, then the sharpest resolution and fastest refresh rate. Input, language, volume, picture mode and
         // the monitor-only settings stay as they are: there's no one best for those. Undo puts every value back.
         static readonly byte[] BestCodes = { 0x10, 0x12, 0x87, 0x8A, 0x90, 0x6B, 0x72, 0x14, 0x16, 0x18, 0x1A, 0x6C, 0x6E, 0x70, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F, 0xA0 };
-        static readonly byte[] BestMiddle = { 0x87, 0x8A, 0x90, 0x6C, 0x6E, 0x70, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F, 0xA0 };
+        static readonly byte[] BestMiddle = { 0x8A, 0x90, 0x6C, 0x6E, 0x70, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F, 0xA0 };
 
         // The plan from the most-viewed monitor settings videos on YouTube ("7 Settings I Change on Every Monitor",
         // optimum, 2.4M views; "The Best Settings for Your Monitor", techless, 1.6M): factory reset, contrast and
-        // sharpening left at factory, 6500 K, gamma 2.2, brightness about 30 for a normally lit room, fastest refresh.
+        // sharpening left at factory, 6500 K, gamma 2.2, brightness about 70 for a normally lit room, fastest refresh.
         static List<KeyValuePair<byte, int>> ProPlan(List<Ddc.Feature> list, out bool reset05, out bool reset08, out List<KeyValuePair<byte, int>> undo)
         {
             Func<byte, Ddc.Feature> get = c => list.FirstOrDefault(x => x.Code == c && !x.Action && x.Cur >= 0);
@@ -21638,7 +21639,7 @@ namespace MouseSettingsApp
                 foreach (byte c in new byte[] { 0x16, 0x18, 0x1A }) { var f = get(c); if (f != null && f.Values == null) targets.Add(new KeyValuePair<byte, int>(c, f.Max)); }
             foreach (byte c in BestMiddle) { var f = get(c); if (f != null && f.Values == null && f.Max >= 2) targets.Add(new KeyValuePair<byte, int>(c, (f.Max + 1) / 2)); }
             var bri = get(0x10);
-            if (bri != null && bri.Values == null) targets.Add(new KeyValuePair<byte, int>(0x10, (bri.Max * 30 + 50) / 100));
+            if (bri != null && bri.Values == null) targets.Add(new KeyValuePair<byte, int>(0x10, (bri.Max * 70 + 50) / 100));
             // the color temperature goes back first, so a custom white's own gains apply again
             // with a 6500 K preset the gains aren't touched, and sending them back would switch some monitors to User mode
             undo = BestCodes.Where(c => !(d65 && (c == 0x16 || c == 0x18 || c == 0x1A))).Select(c => get(c)).Where(f => f != null && (f.Values == null || f.Code == 0x14))
@@ -21682,7 +21683,7 @@ namespace MouseSettingsApp
             var mons = monList.Where(x => x != null && x.Screen != null).ToList();
             if (mons.Count == 0) { UseBestDisplaySettings(""); return; }
             var disp = BestDisplayPlan();
-            string what = "Top YouTube settings on " + (mons.Count == 1 ? "your monitor" : "all " + mons.Count + " monitors") + ": brightness 30, factory contrast & colors, 6500 K, neutral sharpness & color, " + (disp.Count > 0 ? PlanText(disp) : "fastest refresh (already)") + ". Undo puts yours back.";
+            string what = "Top YouTube settings on " + (mons.Count == 1 ? "your monitor" : "all " + mons.Count + " monitors") + ": brightness 70, factory contrast & colors, 6500 K, factory sharpness, neutral color, " + (disp.Count > 0 ? PlanText(disp) : "fastest refresh (already)") + ". Undo puts yours back.";
             var picked = m != null && osdList.Count > 0 ? m.Screen.Bounds : Rectangle.Empty;
             var pickedList = osdList.ToList();
             ShowConfirmBox(what, "", "Use them", () =>
@@ -31632,9 +31633,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.99";
+        public const string Version = "2.0.101";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.";
+        public const string WhatsNew = "Check for updates now always uses the live update place, on the owner's PC too, and the monitor Best settings are brighter.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -31816,6 +31817,7 @@ namespace MouseSettingsApp
         {
             try
             {
+                if (!Store.TestCopy) return null;   // only a copy that is told to be a test copy takes builds from the maker's folder; owner copies update from the live place like everyone
                 string dir = Store.PublishDir;
                 if (!IsPublishFolder(dir)) return null;
                 if (FeedFiles(n => File.Exists(Path.Combine(dir, n))).Any(n => !File.Exists(Path.Combine(dir, n)))) return null;
