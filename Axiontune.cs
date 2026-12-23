@@ -5311,11 +5311,16 @@ namespace MouseSettingsApp
                 string tok;
                 int made = Counter.Create("un-" + name.ToLowerInvariant(), 1, out tok);
                 if (made == 0 && Counter.Read("un-" + name.ToLowerInvariant()) == 0) made = 2;   // the name was given back (signed out): it is free again
+                // an earlier try got as far as taking the name but not as far as saving it: that name is ours, so carry on with it
+                if (made == 0 && string.Equals(name, Store.PendingName, StringComparison.OrdinalIgnoreCase)) made = 3;
                 if (made == 0 && !string.Equals(name, Store.UserName, StringComparison.OrdinalIgnoreCase)) return "\"" + name + "\" is taken. Try another one.";
                 if (made < 0) return "Couldn't reach the name list. Check your internet and try again.";
+                if (made == 1) { try { Store.PendingName = name; if (!string.IsNullOrEmpty(tok)) Store.NameKey = tok; } catch { } }
                 long slot = Counter.HitValue("user-n");
-                string keys = slot > 0 ? Counter.WriteText("ut-", slot, name) : null;
+                if (slot <= 0) return "Couldn't get a place on the list. The counter service may be busy: try again in a minute.";
+                string keys = Counter.WriteText("ut-", slot, name);
                 if (keys == null) return "Couldn't save the name. Try again in a minute.";
+                try { Store.PendingName = ""; } catch { }
                 Store.UserName = name; Store.UserSlot = slot.ToString(); Store.UserKeys = keys;
                 if (made == 1 && !string.IsNullOrEmpty(tok)) Store.NameKey = tok;   // lets the name be freed again later
             }
@@ -5364,14 +5369,15 @@ namespace MouseSettingsApp
         // Opt-in: only people who turn on "Show my setup in Community" are listed (counter "sh-<slot>" is 1 while shown, 0 when hidden).
         public static string SetShown(bool on)
         {
+            string claimErr = null;
             if (on)
             {
                 if (string.IsNullOrEmpty(Store.DiscordId)) return "Sign in with Discord first (the button at the top left).";
                 try { if (Store.CountOff) Store.CountOff = false; } catch { }   // turning this on is a choice to take part
-                if (Store.UserSlot.Length == 0) { try { DiscordAuth.ClaimListName(Store.DiscordId, Store.DiscordName); } catch { } }
+                if (Store.UserSlot.Length == 0) { try { claimErr = DiscordAuth.ClaimListName(Store.DiscordId, Store.DiscordName); } catch { } }
             }
             string slot = Store.UserSlot;
-            if (slot.Length == 0) return on ? "Couldn't put your name on the list. Check your internet and try again." : null;
+            if (slot.Length == 0) return on ? (claimErr ?? "Couldn't put your name on the list. Check your internet and try again.") : null;
             if (!on)
             {
                 string k = Store.ShowKey;
@@ -12603,6 +12609,7 @@ namespace MouseSettingsApp
         public static bool ShareSettings { get { return GetFlag("sharesettings"); } set { SetFlag("sharesettings", value); } }
         public static string SetKeys { get { return Opt("setkeys"); } set { SetOpt("setkeys", value); } }
         public static string SetSent { get { return Opt("setsent"); } set { SetOpt("setsent", value); } }
+        public static string PendingName { get { return Opt("pendingname"); } set { SetOpt("pendingname", value); } }
         public static string NameKey { get { return Opt("namekey"); } set { SetOpt("namekey", value); } }
         public static string UserKeys { get { return Opt("userkeys"); } set { SetOpt("userkeys", value); } }
         public static bool ShowSetup { get { return GetFlag("showsetup"); } set { SetFlag("showsetup", value); } }
@@ -12612,7 +12619,7 @@ namespace MouseSettingsApp
         public static string UserGearSent { get { return Opt("usergearsent"); } set { SetOpt("usergearsent", value); } }
         // One text file with every Axiontune setting, to keep or to move to another PC.
         const string BackupHeader = "Axiontune settings backup";
-        static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "setkeys=", "setsent=",
+        static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "pendingname=", "setkeys=", "setsent=",
             "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=" };
         static readonly string[] NotBackedUp = { "errors.txt", "network_test.txt", "network_test_stop.txt" };
 
@@ -31561,7 +31568,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.95";
+        public const string Version = "2.0.96";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.";
 #if STORE
@@ -32009,13 +32016,15 @@ namespace MouseSettingsApp
         }
 
         // The Discord name is also the name on the user list (letters, numbers and - only); nothing else is sent.
-        public static void ClaimListName(string id, string name)
+        public static string ClaimListName(string id, string name)
         {
-            if (Store.CountOff) return;
+            if (Store.CountOff) return null;
             string n = Regex.Replace(name ?? "", "[^A-Za-z0-9-]", "");
             if (n.Length > 16) n = n.Substring(0, 16);
             if (n.Length < 3) n = "user" + id.Substring(Math.Max(0, id.Length - 4));
-            if (Community.Claim(n) != null) Community.Claim(n.Substring(0, Math.Min(n.Length, 12)) + id.Substring(Math.Max(0, id.Length - 3)));
+            string err = Community.Claim(n);
+            if (err != null && err.IndexOf("taken", StringComparison.Ordinal) >= 0) err = Community.Claim(n.Substring(0, Math.Min(n.Length, 12)) + id.Substring(Math.Max(0, id.Length - 3)));
+            return err;   // null when the name is on the list; otherwise what went wrong, shown next to "Show my setup"
         }
 
         // Removes everything Axiontune kept about the Discord account, including the user-list name.
