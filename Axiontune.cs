@@ -31561,7 +31561,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.91";
+        public const string Version = "2.0.92";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.";
 #if STORE
@@ -33273,6 +33273,20 @@ namespace MouseSettingsApp
                     case 7: pats.Add(@"(""" + k + @"""\s*:\s*""?)([^"",}\]\r\n]*?)(""?)(?=\s*[,}\]])"); break;             // json: "key":value
                     case 8: pats.Add(@"(<(?:int|bool|token|float)\s+name=""" + k + @""">)([^<]*)(</(?:int|bool|token|float)>)"); break;   // Roblox xml
                     case 6: pats.Add(@"^([ \t]*" + k + @"[ \t]+""?)([^""\r\n]*?)(""?[ \t]*)(?=\r?$)"); break;                  // Rust: key "value"
+                }
+                if (kind == 7 && !Regex.IsMatch(text, "\"" + k + "\"\\s*:"))
+                {
+                    // a game's file only lists settings that were ever changed in it: add a missing one
+                    int end = text.LastIndexOf('}');
+                    if (end > 0 && !want.Contains("|"))
+                    {
+                        bool plain = Regex.IsMatch(want, @"^(-?\d+(\.\d+)?|true|false)$");
+                        string add1 = "\"" + kv.Key + "\":" + (plain ? want : "\"" + want + "\"");
+                        string head = text.Substring(0, end).TrimEnd();
+                        text = head + (head.EndsWith("{") ? "" : ",") + add1 + text.Substring(end);
+                        changed++;
+                        continue;
+                    }
                 }
                 foreach (var pat in pats)
                     text = Regex.Replace(text, pat, m =>
