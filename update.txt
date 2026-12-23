@@ -1,6 +1,6 @@
-version=2.0.96
-notes=Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.
-Axiontune.cs=6656a81a5dfeb9e571d339a799a6cb72a1330f43177a36b66035a4dc97693560
+version=2.0.99
+notes=Game settings now work on a fresh ROB RUN install and say what they changed, Community name fix, and faster update checks.
+Axiontune.cs=836c57fa7bed4a27fd1b46a781cc6428225ee82c0e9ec43fd490717d54f18185
 Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=659414e56d3b80ac741c704569cd107d90a034a647ee3f7ad5c714975f0f4a01
+Axiontune.cs.gz=1f498132a722b2dcebee6c17e85ec359c3a47a7db61d6e948111eac214d46f06

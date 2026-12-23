@@ -5313,6 +5313,8 @@ namespace MouseSettingsApp
                 if (made == 0 && Counter.Read("un-" + name.ToLowerInvariant()) == 0) made = 2;   // the name was given back (signed out): it is free again
                 // an earlier try got as far as taking the name but not as far as saving it: that name is ours, so carry on with it
                 if (made == 0 && string.Equals(name, Store.PendingName, StringComparison.OrdinalIgnoreCase)) made = 3;
+                // a name that an old failed try left marked as taken, but that nobody has on the list, is free to take again
+                if (made == 0 && IsOrphanName(name)) made = 4;
                 if (made == 0 && !string.Equals(name, Store.UserName, StringComparison.OrdinalIgnoreCase)) return "\"" + name + "\" is taken. Try another one.";
                 if (made < 0) return "Couldn't reach the name list. Check your internet and try again.";
                 if (made == 1) { try { Store.PendingName = name; if (!string.IsNullOrEmpty(tok)) Store.NameKey = tok; } catch { } }
@@ -5337,6 +5339,28 @@ namespace MouseSettingsApp
                 Unlist();
             }
             return null;
+        }
+
+        // True only when every slot on the list was read and none of them holds this name (so nobody can lose a name they use).
+        static bool IsOrphanName(string name)
+        {
+            try
+            {
+                long n = Counter.Read("user-n");
+                if (n < 0 || n > 2000) return false;
+                bool used = false, unsure = false;
+                Parallel((int)n, i =>
+                {
+                    long v = Counter.Read("ut-" + (i + 1) + "-0");
+                    if (v < 0) { unsure = true; return; }
+                    if (v == 0) return;
+                    string t = Counter.ReadText("ut-", i + 1);
+                    if (t.Length == 0) { unsure = true; return; }
+                    if (string.Equals(t, name, StringComparison.OrdinalIgnoreCase)) used = true;
+                });
+                return !used && !unsure;
+            }
+            catch { return false; }
         }
 
         // List entries still to be cleared ("counter=key|..."), kept until the list has been reached.
@@ -27574,6 +27598,31 @@ namespace MouseSettingsApp
             comBody.ResumeLayout();
         }
 
+        // "Use their settings": sets this PC's mouse to a member's shared DPI and polling rate (asks first; the mouse's own limits apply).
+        System.Windows.Forms.Timer applyTimer;
+        void ApplyCommunitySettings(string who, int dpi, int hz)
+        {
+            if (logi == null) { StartLogiSearch(); SetStatus("Your mouse isn't read yet. Move it, then press the button again."); return; }
+            bool doDpi = dpi > 0 && logi.HasDpi, doHz = hz > 0 && logi.Rates.Contains(hz);
+            if (!doDpi && !doHz) { SetStatus("Your mouse can't use " + who + "'s settings (" + (dpi > 0 ? dpi + " DPI" : "") + (dpi > 0 && hz > 0 ? ", " : "") + (hz > 0 ? hz + " Hz" : "") + ")."); return; }
+            string what = (doDpi ? dpi + " DPI" : "") + (doDpi && doHz ? " and " : "") + (doHz ? hz + " Hz" : "");
+            if (MessageBox.Show(this, "Set your mouse to " + what + ", like " + who + "? You can change it back on the DPI & Hz page.", "Use their settings", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            if (doDpi) SetMouseDpi(dpi);
+            if (!doHz) return;
+            // the DPI change runs in the background: set the rate as soon as it is done
+            if (applyTimer != null) applyTimer.Stop();
+            int waited = 0;
+            applyTimer = new System.Windows.Forms.Timer { Interval = 400 };
+            applyTimer.Tick += delegate
+            {
+                waited += 400;
+                if (rateBusy && waited < 20000) return;
+                applyTimer.Stop();
+                SetPollRate(hz);
+            };
+            applyTimer.Start();
+        }
+
         // One member's own page, laid out as a profile card: who they are, then their devices and settings in sections.
         void ShowCommunityUser(Community.User u)
         {
@@ -27600,8 +27649,11 @@ namespace MouseSettingsApp
             var head = new Panel { BackColor = Ui.Surface, Bounds = new Rectangle(0, y, 620, 76) };
             string initial = u.Name.Length > 0 ? u.Name.Substring(0, 1).ToUpperInvariant() : "?";
             head.Controls.Add(new Label { Text = initial, Font = new Font(Ui.FontName, 18F, FontStyle.Bold), ForeColor = Color.White, BackColor = Ui.Accent, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(16, 14, 48, 48), UseMnemonic = false });
-            head.Controls.Add(new Label { Text = u.Name, Font = new Font(Ui.FontName, 13F, FontStyle.Bold), ForeColor = Ui.Text, BackColor = Ui.Surface, Location = new Point(78, 12), Size = new Size(528, 30), UseMnemonic = false, AutoEllipsis = true });
-            head.Controls.Add(new Label { Text = u.Gear.Count == 0 ? "No devices shared yet" : u.Gear.Count + (u.Gear.Count == 1 ? " device shared" : " devices shared"), Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Ui.Surface, Location = new Point(78, 44), Size = new Size(528, 22), UseMnemonic = false });
+            head.Controls.Add(new Label { Text = u.Name, Font = new Font(Ui.FontName, 13F, FontStyle.Bold), ForeColor = Ui.Text, BackColor = Ui.Surface, Location = new Point(78, 12), Size = new Size(340, 30), UseMnemonic = false, AutoEllipsis = true });
+            head.Controls.Add(new Label { Text = u.Gear.Count == 0 ? "No devices shared yet" : u.Gear.Count + (u.Gear.Count == 1 ? " device shared" : " devices shared"), Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Ui.Surface, Location = new Point(78, 44), Size = new Size(340, 22), UseMnemonic = false });
+            var useBtn = Ui.MakeButton("Use their settings", new Rectangle(430, 22, 174, 34), false);
+            useBtn.Visible = false;
+            head.Controls.Add(useBtn);
             comBody.Controls.Add(head);
             y += 88;
             Func<string, string[][], Panel> card = (title, rows) =>
@@ -27632,6 +27684,8 @@ namespace MouseSettingsApp
             {
                 if (comUser != u || mcard.IsDisposed) return;
                 if (vals == null) vals = new[] { -1, -1, -1, -1 };
+                int sd = vals[0], sh = vals[1];
+                if ((sd > 0 || sh > 0) && !string.Equals(u.Name, Store.UserName, StringComparison.OrdinalIgnoreCase)) { useBtn.Visible = true; useBtn.Click += delegate { ApplyCommunitySettings(u.Name, sd, sh); }; }
                 Action<Panel, int, int, string> put = (cp, row, v, unit) =>
                 {
                     var l = cp.Controls[2 + row * 2] as Label; if (l == null) return;
@@ -27918,7 +27972,17 @@ namespace MouseSettingsApp
             updateChecking = true;
             if (manual) { appUpdateBtn.Enabled = false; SetStatus("Checking for updates..."); }
             Updater.Result r = null;
-            RunInBackground(() => { r = Updater.Check(true); }, () =>
+            RunInBackground(() =>
+            {
+                // Find first (a few seconds), say so, then download and build: the slow part comes after the answer.
+                var found = Updater.Check(false);
+                if (found != null && found.NewVersion != null && found.Error == null)
+                {
+                    if (manual) { try { BeginInvoke((Action)(() => SetStatus("Found Axiontune " + found.NewVersion + ". Downloading..."))); } catch { } }
+                    r = Updater.Check(true);
+                }
+                else r = found;
+            }, () =>
             {
                 updateChecking = false;
                 appUpdateBtn.Enabled = true;
@@ -31568,7 +31632,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.96";
+        public const string Version = "2.0.99";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.";
 #if STORE
@@ -31617,10 +31681,22 @@ namespace MouseSettingsApp
 
         public class Result { public string NewVersion, Notes, Error; public bool Installed; }
 
+        // WebClient with a timeout: a dead connection used to hold the check for 100 seconds.
+        class QuickClient : System.Net.WebClient
+        {
+            public int Ms = 8000;
+            protected override System.Net.WebRequest GetWebRequest(Uri a)
+            {
+                var r = base.GetWebRequest(a);
+                if (r != null) { r.Timeout = Ms; var h = r as System.Net.HttpWebRequest; if (h != null) h.ReadWriteTimeout = Ms * 4; }
+                return r;
+            }
+        }
+
         static System.Net.WebClient Client()
         {
-            try { System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12; } catch { }
-            var w = new System.Net.WebClient();
+            try { System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12; System.Net.ServicePointManager.Expect100Continue = false; } catch { }
+            var w = new QuickClient();
             w.Headers[System.Net.HttpRequestHeader.UserAgent] = "Axiontune-Updater";
             w.Headers[System.Net.HttpRequestHeader.CacheControl] = "no-cache";
             return w;
@@ -31650,6 +31726,7 @@ namespace MouseSettingsApp
                 {
                     using (var w = Client())
                     {
+                        ((QuickClient)w).Ms = 5000;
                         w.Headers[System.Net.HttpRequestHeader.Accept] = "application/vnd.github.raw";
                         var data = w.DownloadData(api);
                         LastUsedApi = true;
@@ -33453,7 +33530,7 @@ namespace MouseSettingsApp
             else if (f.StartsWith("settings_") && f.EndsWith(".dat"))
             {
                 kind = 7;   // ROB RUN
-                add("depth_of_field", "false"); add("fullscreen_setting", "true"); add("render_scale_setting", "1");
+                add("setting_quality", "custom"); add("depth_of_field", "false"); add("fullscreen_setting", "true"); add("render_scale_setting", "1");
                 add("screen_space_reflections_setting", "false"); add("settings_grass", "low"); add("settings_water", "low");   // more frames on every PC
                 add("streaming_mipmaps_memory_budget_v2", s.VramMb >= 12000 ? "4096" : s.VramMb >= 8000 ? "3072" : "2048");
                 add("anisotropic_filtering", s.Tier >= 1 ? "2" : "1");
