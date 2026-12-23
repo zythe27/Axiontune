@@ -31561,7 +31561,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.92";
+        public const string Version = "2.0.93";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.";
 #if STORE
@@ -33302,6 +33302,9 @@ namespace MouseSettingsApp
                 string tmp = path + ".tmp";
                 File.WriteAllText(tmp, text, enc);
                 File.Replace(tmp, path, null);
+                // check it really stuck: read the file back and compare with what was written
+                string back; using (var r2 = new StreamReader(path, new UTF8Encoding(false), true)) back = r2.ReadToEnd();
+                if (back != text) throw new IOException("the file didn't keep the change (is the game still open?)");
             }
             return changed;
         }
