@@ -2944,12 +2944,50 @@ namespace MouseSettingsApp
         }
         const string AdInfo = @"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
         const string Content = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
+        const string SearchPol = @"Software\Policies\Microsoft\Windows\Explorer";
 
         static bool Animations() { int v = 0; Native.SpiGetInt(0x1042, 0, ref v, 0); return v != 0; }   // SPI_GETCLIENTAREAANIMATION
         static void SetAnimations(bool on) { Native.SpiSet(0x1043, 0, (IntPtr)(on ? 1 : 0), 3); }      // SPI_SETCLIENTAREAANIMATION, save + tell apps
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr SendMessageTimeout(IntPtr hWnd, int msg, IntPtr wParam, string lParam, int flags, int timeout, out IntPtr result);
+        // Shift x5 / Shift held 8s / Num Lock held 5s pop up a Windows question that can minimize a game. Their "hotkey active" bit (4) is read and cleared live.
+        static readonly uint[][] AccIds = { new uint[] { 0x3A, 0x3B, 8 }, new uint[] { 0x32, 0x33, 24 }, new uint[] { 0x34, 0x35, 8 } }; // sticky, filter, toggle: get, set, struct size
+        static int AccFlags(int i)
+        {
+            var id = AccIds[i]; IntPtr m = System.Runtime.InteropServices.Marshal.AllocHGlobal((int)id[2]);
+            try
+            {
+                for (int b = 0; b < (int)id[2]; b++) System.Runtime.InteropServices.Marshal.WriteByte(m, b, 0);
+                System.Runtime.InteropServices.Marshal.WriteInt32(m, 0, (int)id[2]);
+                return Native.SpiSet(id[0], id[2], m, 0) ? System.Runtime.InteropServices.Marshal.ReadInt32(m, 4) : -1;
+            }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(m); }
+        }
+        static void AccSet(int i, int flags)
+        {
+            var id = AccIds[i]; IntPtr m = System.Runtime.InteropServices.Marshal.AllocHGlobal((int)id[2]);
+            try
+            {
+                for (int b = 0; b < (int)id[2]; b++) System.Runtime.InteropServices.Marshal.WriteByte(m, b, 0);
+                System.Runtime.InteropServices.Marshal.WriteInt32(m, 0, (int)id[2]);
+                if (!Native.SpiSet(id[0], id[2], m, 0)) return;       // read the current values first so the other fields stay as they are
+                System.Runtime.InteropServices.Marshal.WriteInt32(m, 4, flags);
+                Native.SpiSet(id[1], id[2], m, 3);                      // update the saved setting and tell running programs
+            }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(m); }
+        }
+        static bool AccHotkeysOff() { for (int i = 0; i < 3; i++) { int f = AccFlags(i); if (f >= 0 && (f & 4) != 0) return false; } return true; }
+        static void AccSetOff(bool off) { for (int i = 0; i < 3; i++) { int f = AccFlags(i); if (f >= 0) AccSet(i, off ? (f & ~4) : (f | 4)); } }
+        static string AccRaw() { return "s=" + AccFlags(0) + ";f=" + AccFlags(1) + ";t=" + AccFlags(2); }
+        static void AccRestore(string raw)
+        {
+            foreach (var part in (raw ?? "").Split(';'))
+            {
+                var kv = part.Split('='); int n, i = kv[0] == "s" ? 0 : kv[0] == "f" ? 1 : kv[0] == "t" ? 2 : -1;
+                if (i >= 0 && kv.Length == 2 && int.TryParse(kv[1], out n) && n >= 0) AccSet(i, n);
+            }
+        }
         static void TellWindows(string area) { IntPtr r; SendMessageTimeout((IntPtr)0xFFFF, 0x1A, IntPtr.Zero, area, 2, 1000, out r); }
 
         public static readonly Item[] Items =
@@ -3027,6 +3065,15 @@ namespace MouseSettingsApp
                 Set = on => SetDword(AdInfo, "Enabled", on ? 1 : 0),
                 Raw = () => DwordRaw(AdInfo, "Enabled"),
                 Restore = r => DwordRestore(AdInfo, "Enabled", r)
+            },
+            new Item
+            {
+                Key = "webresults", Name = "Web results in Start search", Best = false, Admin = true,
+                Desc = "Start search also sends what you type to Bing. Off keeps search on your PC: faster and more private.",
+                Get = () => (GetDword(SearchPol, "DisableSearchBoxSuggestions") ?? 0) == 0,
+                Set = on => SetDword(SearchPol, "DisableSearchBoxSuggestions", on ? (int?)null : 1),
+                Raw = () => DwordRaw(SearchPol, "DisableSearchBoxSuggestions"),
+                Restore = r => DwordRestore(SearchPol, "DisableSearchBoxSuggestions", r)
             },
             new Item
             {
@@ -3183,6 +3230,15 @@ namespace MouseSettingsApp
                 Set = on => SetDesk("MenuShowDelay", on ? "0" : null),
                 Raw = () => DeskRaw("MenuShowDelay"),
                 Restore = r => DeskRestore(r, "MenuShowDelay")
+            },
+            new Item
+            {
+                Key = "hotkeypopups", Name = "No Shift / Num Lock pop-ups in games", Best = true,
+                Desc = "Tapping Shift 5 times or holding Shift or Num Lock pops up a Windows box that can minimize your game. On stops it.",
+                Get = () => AccHotkeysOff(),
+                Set = on => AccSetOff(on),
+                Raw = () => AccRaw(),
+                Restore = r => AccRestore(r)
             },
             new Item
             {
@@ -31633,9 +31689,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.101";
+        public const string Version = "2.0.103";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Check for updates now always uses the live update place, on the owner's PC too, and the monitor Best settings are brighter.";
+        public const string WhatsNew = "Two new Optimization switches: no Shift / Num Lock pop-ups in games, and Web results in Start search.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
