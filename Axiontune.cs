@@ -31561,7 +31561,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.93";
+        public const string Version = "2.0.95";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.";
 #if STORE
@@ -33445,7 +33445,7 @@ namespace MouseSettingsApp
             {
                 kind = 7;   // ROB RUN
                 add("depth_of_field", "false"); add("fullscreen_setting", "true"); add("render_scale_setting", "1");
-                if (s.Tier <= 1) { add("screen_space_reflections_setting", "false"); add("settings_grass", "low"); add("settings_water", "low"); }
+                add("screen_space_reflections_setting", "false"); add("settings_grass", "low"); add("settings_water", "low");   // more frames on every PC
                 add("streaming_mipmaps_memory_budget_v2", s.VramMb >= 12000 ? "4096" : s.VramMb >= 8000 ? "3072" : "2048");
                 add("anisotropic_filtering", s.Tier >= 1 ? "2" : "1");
             }
@@ -33732,14 +33732,15 @@ namespace MouseSettingsApp
             if (can.Count == 0) { note.Text = "None of your games can be set by Axiontune: click one for the settings to pick in its menu."; return; }
             string names = string.Join(", ", can.Take(6).ToArray()) + (can.Count > 6 ? " and " + (can.Count - 6) + " more" : "");
             if (MessageBox.Show(TopLevelControl, "Set the graphics of " + can.Count + " game" + (can.Count == 1 ? "" : "s") + " for this PC?\n\n" + names + "\n\nClose your games first. Axiontune keeps a copy of each settings file, so Put back all undoes it.", "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
-            int done = 0, changed = 0;
+            int done = 0, changed = 0, same = 0;
+            var said = new List<string>();
             var failed = new List<string>();
             foreach (var g in can)
             {
-                try { changed += GameAdvisor.ApplyUnreal(configs[g], s); done++; }
+                try { int c = GameAdvisor.ApplyUnreal(configs[g], s); changed += c; if (c > 0) { done++; said.Add(g + " (" + c + ")"); } else same++; }
                 catch { failed.Add(g); }
             }
-            note.Text = done + " game" + (done == 1 ? "" : "s") + " set for this PC" + (changed == 0 ? " (already set)" : "") + "." + (failed.Count > 0 ? " Couldn't change " + string.Join(", ", failed.ToArray()) + " (is it open?)." : " Start a game to see it.");
+            note.Text = (done > 0 ? "Changed settings in " + done + " game" + (done == 1 ? "" : "s") + ": " + string.Join(", ", said.ToArray()) + ". " : "Nothing needed changing. ") + (same > 0 ? same + " already set. " : "") + (failed.Count > 0 ? "Couldn't change " + string.Join(", ", failed.ToArray()) + " (is it open?)." : (done > 0 ? "Start a game to see it." : ""));
             ShowButtons();
         }
 
