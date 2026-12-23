@@ -2743,6 +2743,39 @@ namespace MouseSettingsApp
         }
         static string DwordRaw(string path, string name) { var v = GetDword(path, name); return v == null ? "-" : v.Value.ToString(); }
 
+        // Text numbers in Control Panel\Desktop (menu delay, how long Windows waits for a stuck program). Kept as text, like Windows keeps them.
+        const string DeskKey = @"Control Panel\Desktop";
+        static string GetDesk(string name)
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(DeskKey))
+            {
+                var v = k == null ? null : k.GetValue(name);
+                return v == null ? null : v.ToString();
+            }
+        }
+        static void SetDesk(string name, string v)
+        {
+            using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(DeskKey))
+            {
+                if (v == null) k.DeleteValue(name, false); else k.SetValue(name, v, Microsoft.Win32.RegistryValueKind.String);
+            }
+        }
+        static int DeskNum(string name, int def) { int n; return int.TryParse(GetDesk(name), out n) ? n : def; }
+        // "name=value" pairs for Undo ("-" = was not there). Only plain short numbers are ever put back.
+        static string DeskRaw(params string[] names) { return string.Join(";", names.Select(n => n + "=" + (GetDesk(n) ?? "-")).ToArray()); }
+        static void DeskRestore(string raw, params string[] names)
+        {
+            foreach (var part in (raw ?? "").Split(';'))
+            {
+                int eq = part.IndexOf('=');
+                if (eq <= 0) continue;
+                string n = part.Substring(0, eq), v = part.Substring(eq + 1);
+                if (Array.IndexOf(names, n) < 0) continue;
+                if (v == "-") SetDesk(n, null);
+                else if (Regex.IsMatch(v, "^[0-9]{1,5}$")) SetDesk(n, v);
+            }
+        }
+
         // The whole-PC ones (Local Machine): reading works for anyone, changing needs admin.
         static object GetLm(string path, string name) { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(path)) return k == null ? null : k.GetValue(name); }
         static int? LmInt(string path, string name) { var v = GetLm(path, name); return v is int ? (int?)(int)v : null; }
@@ -2909,6 +2942,7 @@ namespace MouseSettingsApp
                 }
             };
         }
+        const string AdInfo = @"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
         const string Content = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
 
         static bool Animations() { int v = 0; Native.SpiGetInt(0x1042, 0, ref v, 0); return v != 0; }   // SPI_GETCLIENTAREAANIMATION
@@ -2985,6 +3019,15 @@ namespace MouseSettingsApp
             PlanItem("pcilink", "PCI Express power saving",
                 "Lets the graphics card's link nap between frames. Off avoids the small wake-up delays.",
                 PciGroup, PciLinkPower),
+            new Item
+            {
+                Key = "adid", Name = "Advertising ID", Best = false,
+                Desc = "Lets apps track you across apps to show ads. Off stops that tracking; nothing else changes.",
+                Get = () => (GetDword(AdInfo, "Enabled") ?? 1) != 0,
+                Set = on => SetDword(AdInfo, "Enabled", on ? 1 : 0),
+                Raw = () => DwordRaw(AdInfo, "Enabled"),
+                Restore = r => DwordRestore(AdInfo, "Enabled", r)
+            },
             new Item
             {
                 Key = "tips", Name = "Windows tips and suggestions", Best = false,
@@ -3131,6 +3174,29 @@ namespace MouseSettingsApp
                 Set = on => SetDword(Serialize, "StartupDelayInMSec", on ? (int?)0 : null),
                 Raw = () => DwordRaw(Serialize, "StartupDelayInMSec"),
                 Restore = r => DwordRestore(Serialize, "StartupDelayInMSec", r)
+            },
+            new Item
+            {
+                Key = "menudelay", Name = "Menus open instantly", Best = true,
+                Desc = "Windows waits a moment before opening menus. On opens them with no wait.",
+                Get = () => DeskNum("MenuShowDelay", 400) == 0,
+                Set = on => SetDesk("MenuShowDelay", on ? "0" : null),
+                Raw = () => DeskRaw("MenuShowDelay"),
+                Restore = r => DeskRestore(r, "MenuShowDelay")
+            },
+            new Item
+            {
+                Key = "stuckapps", Name = "Stuck programs close quickly", Best = true,
+                Desc = "A frozen game or app is closed after 2 seconds, not after waiting 5 to 20. Shutdown is quicker too.",
+                Get = () => DeskNum("AutoEndTasks", 0) == 1 && DeskNum("HungAppTimeout", 5000) <= 2000 && DeskNum("WaitToKillAppTimeout", 20000) <= 2000,
+                Set = on =>
+                {
+                    SetDesk("AutoEndTasks", on ? "1" : null);
+                    SetDesk("HungAppTimeout", on ? "2000" : null);
+                    SetDesk("WaitToKillAppTimeout", on ? "2000" : null);
+                },
+                Raw = () => DeskRaw("AutoEndTasks", "HungAppTimeout", "WaitToKillAppTimeout"),
+                Restore = r => DeskRestore(r, "AutoEndTasks", "HungAppTimeout", "WaitToKillAppTimeout")
             },
             new Item
             {
@@ -3648,12 +3714,32 @@ namespace MouseSettingsApp
         static string WinDir { get { return Environment.GetFolderPath(Environment.SpecialFolder.Windows); } }
         static string Common { get { return Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData); } }
 
-        // Leftovers nothing needs again: temp files and crash reports. The Windows ones only clean when Axiontune runs as admin.
+        // Leftovers nothing needs again: temp files, crash reports and caches that programs rebuild by themselves
+        // (browser caches, thumbnails, graphics-driver shader caches). The Windows ones only clean when Axiontune runs as admin.
         static string[] JunkFolders()
         {
-            return new[] { Path.Combine(Local, "Temp"), Path.Combine(Local, "CrashDumps"), Path.Combine(Local, @"Microsoft\Windows\WER\ReportArchive"),
+            var list = new List<string> { Path.Combine(Local, "Temp"), Path.Combine(Local, "CrashDumps"), Path.Combine(Local, @"Microsoft\Windows\WER\ReportArchive"),
                            Path.Combine(Local, @"Microsoft\Windows\WER\ReportQueue"), Path.Combine(WinDir, "Temp"),
-                           Path.Combine(Common, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(Common, @"Microsoft\Windows\WER\ReportQueue") };
+                           Path.Combine(Common, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(Common, @"Microsoft\Windows\WER\ReportQueue"),
+                           Path.Combine(Local, @"Microsoft\Windows\INetCache"), Path.Combine(Local, "D3DSCache"),
+                           Path.Combine(Local, @"NVIDIA\DXCache"), Path.Combine(Local, @"NVIDIA\GLCache"), Path.Combine(Local, @"AMD\DxCache"), Path.Combine(Local, @"AMD\GLCache") };
+            // Chrome / Edge / Brave: only the web cache of each profile (never passwords, history, logins or bookmarks)
+            foreach (var b in new[] { @"Google\Chrome", @"Microsoft\Edge", @"BraveSoftware\Brave-Browser" })
+            {
+                try
+                {
+                    string ud = Path.Combine(Local, b, "User Data");
+                    if (!Directory.Exists(ud)) continue;
+                    foreach (var prof in Directory.GetDirectories(ud))
+                    {
+                        string n = Path.GetFileName(prof);
+                        if (n != "Default" && !n.StartsWith("Profile ")) continue;
+                        list.Add(Path.Combine(prof, "Cache")); list.Add(Path.Combine(prof, "Code Cache")); list.Add(Path.Combine(prof, "GPUCache"));
+                    }
+                }
+                catch { }
+            }
+            return list.ToArray();
         }
         // Only files that are 2 days old or more, so nothing a program is using right now. Links to other folders are never followed.
         static bool Old(FileSystemInfo f) { var now = DateTime.Now; return (now - f.LastWriteTime).TotalDays >= 2 && (now - f.CreationTime).TotalDays >= 2; }
@@ -11668,6 +11754,122 @@ namespace MouseSettingsApp
         }
     }
 
+    // Reads the installed memory sticks (Win32_PhysicalMemory): the speed they run at now versus the speed they are made for.
+    // Windows only knows the "standard" speed for some kits, so the part number (e.g. ...3600C18...) is also checked.
+    static class MemSpeed
+    {
+        public class Result { public int Sticks, Running, Rated; public long TotalGb; public string Type = ""; public bool AtMax, RatedFromName, Maybe; }
+
+        public static Result Read()
+        {
+            var r = new Result();
+            long bytes = 0; int run = 0, rated = 0, fromName = 0;
+            foreach (var o in Wmi.Query("select Capacity, Speed, ConfiguredClockSpeed, SMBIOSMemoryType, PartNumber from Win32_PhysicalMemory", "Capacity", "Speed", "ConfiguredClockSpeed", "SMBIOSMemoryType", "PartNumber"))
+            {
+                r.Sticks++;
+                long cap; if (long.TryParse(o["Capacity"], out cap)) bytes += cap;
+                int sp, cc, ty;
+                int.TryParse(o["Speed"], out sp); int.TryParse(o["ConfiguredClockSpeed"], out cc); int.TryParse(o["SMBIOSMemoryType"], out ty);
+                if (cc <= 0) cc = sp;
+                if (run == 0 || (cc > 0 && cc < run)) run = cc;           // the slowest stick sets the pace
+                if (sp > rated) rated = sp;
+                if (ty == 34 || ty == 35) r.Type = "DDR5"; else if (ty == 26) r.Type = "DDR4"; else if (ty == 24) r.Type = "DDR3"; else if (r.Type.Length == 0 && ty == 0 && sp >= 4000) r.Type = "";
+                int pn = FromPartNumber(o["PartNumber"], r.Type);
+                if (pn > fromName) fromName = pn;
+            }
+            r.TotalGb = (long)Math.Round(bytes / 1073741824.0);
+            r.Running = run;
+            r.Rated = rated;
+            if (fromName > rated) { r.Rated = fromName; r.RatedFromName = true; }
+            r.AtMax = r.Running > 0 && r.Running >= r.Rated - 40;
+            r.Maybe = r.AtMax && !r.RatedFromName && r.Type.Length > 0 && IsStandard(r.Running, r.Type);
+            return r;
+        }
+
+        // Standard (no XMP/EXPO) top speeds: DDR3 1600, DDR4 2666, DDR5 4800.
+        static bool IsStandard(int mts, string type) { return type == "DDR5" ? mts <= 4800 : type == "DDR4" ? mts <= 2666 : mts <= 1600; }
+
+        // Part numbers of fast kits often carry the speed: CMK32GX4M2D3600C18, F4-3200C16D-16GVK, KF560C36BBE2K2-32 (DDR5-6000 is "60").
+        static int FromPartNumber(string pn, string type)
+        {
+            if (string.IsNullOrEmpty(pn)) return 0;
+            int best = 0, lo = type == "DDR5" ? 4400 : type == "DDR4" ? 2133 : 800, hi = type == "DDR5" ? 9000 : type == "DDR4" ? 5333 : 2400;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(pn, @"(?<!\d)(\d{4})(?!\d)"))
+            {
+                int v = int.Parse(m.Groups[1].Value);
+                if (v >= lo && v <= hi && v % 100 != 1 && v > best) best = v;
+            }
+            return best;
+        }
+    }
+
+    // "Ready for games" card on Your PC: anti-cheat in Valorant, Battlefield, Call of Duty, Fortnite and others asks for Secure Boot
+    // and a TPM 2.0. This only reads the state (registry and the TPM base services); it never changes anything.
+    static class GameReady
+    {
+        public class Result { public int SecureBoot = -1; public int Tpm = -1; public int Hvci = -1; public int Keys = -1; }   // SecureBoot: 1 on, 0 off, -2 legacy BIOS mode
+        [DllImport("tbs.dll")] static extern uint Tbsi_GetDeviceInfo(uint size, byte[] info);
+
+        public static Result Read()
+        {
+            var r = new Result();
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\State"))
+                {
+                    if (k == null) r.SecureBoot = -2;
+                    else { object v = k.GetValue("UEFISecureBootEnabled"); r.SecureBoot = v == null ? -1 : (Convert.ToInt32(v) == 1 ? 1 : 0); }
+                }
+            }
+            catch { }
+            try
+            {
+                var buf = new byte[16];
+                uint rc = Tbsi_GetDeviceInfo(16, buf);
+                if (rc == 0) r.Tpm = BitConverter.ToInt32(buf, 4) == 2 ? 2 : 1;
+                else if (rc == 0x8028400F) r.Tpm = 0;
+            }
+            catch { }
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity"))
+                { object v = k == null ? null : k.GetValue("Enabled"); r.Hvci = v == null ? 0 : (Convert.ToInt32(v) == 1 ? 1 : 0); }
+            }
+            catch { }
+            try
+            {
+                using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\SecureBoot\Servicing"))
+                {
+                    object v = k == null ? null : k.GetValue("UEFICA2023Status");
+                    if (v != null) r.Keys = string.Equals(Convert.ToString(v), "Updated", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+                }
+            }
+            catch { }
+            return r;
+        }
+
+        public class Game { public string Name; public bool NeedsTpm; }
+        public static readonly Game[] Games = {
+            new Game { Name = "Valorant", NeedsTpm = true }, new Game { Name = "Battlefield 6", NeedsTpm = true },
+            new Game { Name = "Call of Duty", NeedsTpm = true }, new Game { Name = "Fortnite", NeedsTpm = true },
+            new Game { Name = "Rainbow Six Siege", NeedsTpm = true }, new Game { Name = "THE FINALS", NeedsTpm = false } };
+
+        public static bool Ok(Result r, Game g) { return r.SecureBoot == 1 && (!g.NeedsTpm || r.Tpm == 2); }
+
+        public static string Fix(Result r)
+        {
+            var t = new List<string>();
+            if (r.SecureBoot == -2) t.Add("This PC starts in old BIOS (CSM) mode, and Secure Boot needs UEFI. Windows must be on a GPT disk (Microsoft's MBR2GPT tool converts it), then switch the BIOS from Legacy/CSM to UEFI.");
+            else if (r.SecureBoot == 0) t.Add("Secure Boot is off. In the BIOS open Boot or Security, set Secure Boot to Enabled (OS type: Windows UEFI). If it's greyed out, choose Restore factory keys first.");
+            else if (r.SecureBoot == -1) t.Add("Couldn't read Secure Boot on this PC.");
+            if (r.Tpm == 0) t.Add("No TPM found. In the BIOS (Security or Advanced) turn on AMD fTPM or Intel PTT.");
+            else if (r.Tpm == 1) t.Add("Only an old TPM 1.2 was found. Games ask for TPM 2.0.");
+            else if (r.Tpm == -1) t.Add("Couldn't read the TPM on this PC.");
+            if (r.Keys == 0) t.Add("Windows hasn't installed the new 2023 Secure Boot keys yet: run Windows Update, and if Secure Boot won't turn on, install your board's newest BIOS first.");
+            return string.Join(" ", t.ToArray());
+        }
+    }
+
     static class BiosCheck
     {
         public class Result
@@ -12652,6 +12854,23 @@ namespace MouseSettingsApp
         public static bool DelayCheck { get { return GetInt("delaycheck") == 1; } set { SetInt("delaycheck", value ? 1 : 0); } }
         // Monitor "Auto": keep every display at the fastest refresh rate it has at its resolution.
         public static bool MonAuto { get { return GetInt("monauto") == 1; } set { SetInt("monauto", value ? 1 : 0); } }
+        // Resolutions picked by hand below the best one ("monitor=WxH;..."), so Auto leaves those alone.
+        public static string MonKeepRes { get { return Opt("monkeepres"); } set { SetOpt("monkeepres", value); } }
+        public static string MonKeepGet(string key)
+        {
+            foreach (var part in MonKeepRes.Split(';'))
+            {
+                int i = part.LastIndexOf('=');
+                if (i > 0 && part.Substring(0, i) == key) return part.Substring(i + 1);
+            }
+            return null;
+        }
+        public static void MonKeepSet(string key, string wxh)
+        {
+            var parts = MonKeepRes.Split(';').Where(x => x.Length > 0 && !x.StartsWith(key + "=")).ToList();
+            if (wxh != null) parts.Add(key + "=" + wxh);
+            MonKeepRes = string.Join(";", parts.ToArray());
+        }
 
         // A Axiontune shortcut in the Startup folder, so Task Manager and Settings > Startup show Axiontune with its own
         // name and icon (a Run entry showed up as "Windows PowerShell"). Older versions used the Run entry: it's removed.
@@ -18466,9 +18685,37 @@ namespace MouseSettingsApp
             });
         }
 
-        void RefreshKeyboardInfo()
+        // Opening a tab must never wait on hardware: the device list (it opens each HID device) and the display list are read
+        // in the background, then shown.
+        void RefreshKeyboardInfoAsync()
         {
-            var kbs = MouseDevice.Find(1)
+            if (kbInfoBusy) return;
+            kbInfoBusy = true;
+            List<MouseDevice> got = null;
+            RunInBackground(() => { try { got = MouseDevice.Find(1); } catch { } }, () => { kbInfoBusy = false; RefreshKeyboardInfo(got); });
+        }
+        bool kbInfoBusy, mouseInfoBusy, monPreBusy;
+
+        void RefreshMouseInfoAsync()
+        {
+            if (mouseInfoBusy) return;
+            mouseInfoBusy = true;
+            List<MouseDevice> got = null;
+            RunInBackground(() => { try { got = MouseDevice.Find(); } catch { } }, () => { mouseInfoBusy = false; RefreshMouseInfo(got); });
+        }
+
+        List<Displays.Info> monPre;   // a display list read in the background, used once by ShowMonitorInfo
+        void RefreshMonitorPageAsync()
+        {
+            if (monPreBusy) return;
+            monPreBusy = true;
+            List<Displays.Info> got = null;
+            RunInBackground(() => { try { got = Displays.All(); } catch { } }, () => { monPreBusy = false; monPre = got; RefreshMonitorPage(); monPre = null; });
+        }
+
+        void RefreshKeyboardInfo(List<MouseDevice> list = null)
+        {
+            var kbs = (list ?? MouseDevice.Find(1))
                 .Where(k => k.Product == null || (k.Product.IndexOf("Receiver", StringComparison.OrdinalIgnoreCase) < 0 &&
                                                   k.Product.IndexOf("Controller", StringComparison.OrdinalIgnoreCase) < 0))
                 .ToList();
@@ -20209,14 +20456,14 @@ namespace MouseSettingsApp
             {
                 if (monFilling) return;
                 try { Store.MonAuto = monAuto.Checked; } catch { }
-                SetStatus(monAuto.Checked ? "Auto: Axiontune keeps every display at its fastest refresh rate (not while a game is open)." : "Auto is off: Axiontune leaves the refresh rate alone.");
+                SetStatus(monAuto.Checked ? "Auto: Axiontune keeps every display at its sharpest size (unless you picked a lower one) and fastest refresh rate (not while a game is open)." : "Auto is off: Axiontune leaves the refresh rate alone.");
                 if (monAuto.Checked) AutoKeepBest();
             };
-            Ui.Tip().SetToolTip(monAuto, "Keeps every display at its fastest refresh rate, for example after a driver update puts it back to 60 Hz.");
+            Ui.Tip().SetToolTip(monAuto, "Keeps every display at its fastest refresh rate, and puts it back to its sharpest size if a driver update or crash left it tiny. A lower size you pick yourself stays.");
             card.Controls.Add(monAuto);
             var best = Ui.MakeButton("Best settings", new Rectangle(484, 6, 164, 30), true);
             best.Font = Ui.Small;
-            best.Click += delegate { UseBestDisplaySettings(); };
+            best.Click += delegate { try { Store.MonKeepRes = ""; } catch { } UseBestDisplaySettings(); };
             card.Controls.Add(best);
             string[] rows = { "Resolution", "Refresh rate", "Orientation", "Main display" };
             for (int r = 0; r < rows.Length; r++)
@@ -20427,7 +20674,8 @@ namespace MouseSettingsApp
         void ShowMonitorInfo()
         {
             if (monInfo == null) return;
-            try { monList = Displays.All(); } catch { monList = new List<Displays.Info>(); }
+            if (monPre != null) { monList = monPre; monPre = null; }
+            else try { monList = Displays.All(); } catch { monList = new List<Displays.Info>(); }
             foreach (var x in monList) BestHzSeen(x);
             int hereIdx = MonHere();
             if (monTarget >= monList.Count) monTarget = -1;
@@ -20650,6 +20898,12 @@ namespace MouseSettingsApp
             var rates = m.Modes.Where(x => x[0] == s.Width && x[1] == s.Height).Select(x => x[2]).ToList();
             int hz = rates.Contains(m.Hz) ? m.Hz : rates.Count > 0 ? rates.Max() : m.Hz;
             string dev = m.Device;
+            try
+            {
+                var top = m.Resolutions.Count > 0 ? m.Resolutions[0] : s;
+                Store.MonKeepSet(m.Monitor ?? m.Device, (s.Width == top.Width && s.Height == top.Height) ? null : s.Width + "x" + s.Height);
+            }
+            catch { }
             TryDisplayChange(s.Width + " × " + s.Height + " at " + hz + " Hz", () => Displays.SetMode(dev, s.Width, s.Height, hz));
         }
 
@@ -20667,10 +20921,24 @@ namespace MouseSettingsApp
                 var plan = new List<object[]>();
                 foreach (var m in monList)
                 {
-                    var rates = m.Rates;
+                    var res = m.Resolutions;
+                    if (res.Count == 0) continue;
+                    // The size to hold: the one picked by hand, else the sharpest. A display that dropped far below it
+                    // (a driver update or a game crash leaves 1024 x 768) goes back up; a deliberate lower pick stays.
+                    var best = res[0];
+                    int w = m.NativeW, h = m.NativeH;
+                    string kept = Store.MonKeepGet(m.Monitor ?? m.Device);
+                    int kw = 0, kh = 0;
+                    if (kept != null)
+                    {
+                        var kp = kept.Split('x');
+                        if (kp.Length == 2 && int.TryParse(kp[0], out kw) && int.TryParse(kp[1], out kh) && res.Any(x => x.Width == kw && x.Height == kh)) { w = kw; h = kh; }
+                    }
+                    else if ((long)w * h * 5 < (long)best.Width * best.Height * 2) { w = best.Width; h = best.Height; }   // under 40% of the sharpest
+                    var rates = m.Modes.Where(x => x[0] == w && x[1] == h).Select(x => x[2]).Distinct().ToList();
                     if (rates.Count == 0) continue;
                     int top = rates.Max();
-                    if (top > m.Hz + 1) plan.Add(new object[] { m.Device, m.NativeW, m.NativeH, top, m.Number });
+                    if (w != m.NativeW || h != m.NativeH || top > m.Hz + 1) plan.Add(new object[] { m.Device, w, h, top, m.Number });
                 }
                 if (plan.Count == 0) { monAutoFailed = null; return; }
                 string key = string.Join("|", plan.Select(p => p[0] + ":" + p[3]).ToArray());
@@ -20678,7 +20946,7 @@ namespace MouseSettingsApp
                 int r;
                 try { r = Displays.SetModes(plan); } catch { r = -1; }
                 if (r != 0) { monAutoFailed = key; return; }
-                SetStatus("Auto: " + string.Join(", ", plan.Select(p => "display " + p[4] + " back to " + p[3] + " Hz").ToArray()) + ".");
+                SetStatus("Auto: " + string.Join(", ", plan.Select(p => "display " + p[4] + " back to " + p[1] + " × " + p[2] + " at " + p[3] + " Hz").ToArray()) + ".");
                 ShowMonitorInfo();
             }
             catch { }
@@ -22930,9 +23198,9 @@ namespace MouseSettingsApp
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
         }
 
-        void RefreshMouseInfo()
+        void RefreshMouseInfo(List<MouseDevice> list = null)
         {
-            var mice = MouseDevice.Find();
+            var mice = list ?? MouseDevice.Find();
             if (mice.Count == 0)
             {
                 mouseLabel.Text = "Your mouse: could not tell the brand";
@@ -23985,7 +24253,7 @@ namespace MouseSettingsApp
             {
                 if (pcHealth == null) return;
                 if (pcHealth.Junk < (1L << 20)) { SetStatus("No junk files to clean ✓"); return; }
-                ShowConfirmBox("Delete " + PcTune.Size(pcHealth.Junk) + " of junk files (old temp files and crash reports)? They can't be brought back.", null, "Delete", () =>
+                ShowConfirmBox("Delete " + PcTune.Size(pcHealth.Junk) + " of junk files (old temp files, crash reports, caches)? They can't be brought back.", null, "Delete", () =>
                 {
                     long freed = 0; int files = 0;
                     RunPc(() => { freed = PcTune.CleanJunk(out files); }, () => SetStatus("Cleaned " + PcTune.Size(freed) + " (" + files.ToString("N0") + " files). Files in use were left alone."));
@@ -24151,6 +24419,8 @@ namespace MouseSettingsApp
             ypTimer.Tick += delegate { if (curPage == PageYourPc && Visible && WindowState != FormWindowState.Minimized) RefreshYourPc(); };
             ypTimer.Start();
             BuildBiosCard(p);
+            BuildMemSpeedCard(p);
+            BuildGameReadyCard(p);
             ApplyYpLayout();
         }
 
@@ -24198,6 +24468,9 @@ namespace MouseSettingsApp
             Place(ypDrv, new Rectangle(0, ypLive.Visible ? 44 + liveH + 12 : 44, 642, 78 + ypRowsH + 4 + 14));
             int biosTop = (showDrv ? (ypLive.Visible ? 44 + liveH + 12 : 44) + 78 + ypRowsH + 4 + 14 : (ypLive.Visible ? 44 + liveH : 44)) + 12;
             if (ypBios != null) Place(ypBios, new Rectangle(0, biosTop, 642, 160));
+            int memTop = biosTop + 160 + 12;
+            if (ypMem != null) Place(ypMem, new Rectangle(0, memTop, 642, 196));
+            if (ypReady != null) Place(ypReady, new Rectangle(0, memTop + 196 + 12, 642, 300));
             string[] partNames = { "CPU", "GPU", "RAM", "Drives", "Drivers" };
             for (int i = 0; i < 5; i++) { bool on = (hide & (1 << i)) == 0; StyleChoice(ypShowBtns[i], on); ypShowBtns[i].Text = (on ? "✓ " : "") + partNames[i]; }
             ypSpeedBtn.Text = "Refresh: " + new[] { "0.5 s", "1 s", "2.5 s" }[speed];
@@ -24233,6 +24506,8 @@ namespace MouseSettingsApp
         {
             if (ypVal[0] == null) return;
             RefreshBios();
+            RefreshMemSpeed();
+            RefreshGameReady();
             if (!ypDriversDone && !ypDriversBusy)
             {
                 ypDriversBusy = true;
@@ -26218,6 +26493,114 @@ namespace MouseSettingsApp
                 biosVerdict.ForeColor = old ? Color.FromArgb(220, 150, 60) : Ui.Accent;
                 biosUrl = r.Url.Length > 0 ? r.Url : null;
                 biosBtn.Text = r.ButtonText; biosBtn.Enabled = biosUrl != null;
+            });
+        }
+
+        // ---- "Memory speed" card (Your PC): is the RAM running as fast as it is rated for? Read only.
+        CardPanel ypMem; Label[] memVal = new Label[4]; Label memVerdict;
+        bool memDone, memBusy;
+
+        void BuildMemSpeedCard(Panel p)
+        {
+            ypMem = new CardPanel { Bounds = new Rectangle(0, 700, 642, 196), Title = "Memory speed" };
+            p.Controls.Add(ypMem);
+            string[] names = { "Memory", "Running at", "Rated for", "Channels" };
+            for (int i = 0; i < 4; i++)
+            {
+                ypMem.Controls.Add(new Label { Text = names[i], Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(16, 36 + i * 26), Size = new Size(140, 24), UseMnemonic = false });
+                memVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(160, 36 + i * 26), Size = new Size(470, 24), UseMnemonic = false, AutoEllipsis = true };
+                ypMem.Controls.Add(memVal[i]);
+            }
+            memVerdict = new Label { Text = "Reading your memory...", Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 144), Size = new Size(614, 46), UseMnemonic = false };
+            ypMem.Controls.Add(memVerdict);
+        }
+
+        void RefreshMemSpeed()
+        {
+            if (memDone || memBusy || ypMem == null) return;
+            memBusy = true;
+            MemSpeed.Result r = null;
+            RunInBackground(() => { try { r = MemSpeed.Read(); } catch { } }, () =>
+            {
+                memBusy = false; memDone = true;
+                if (r == null || r.Sticks == 0 || r.Running <= 0) { memVerdict.Text = "Couldn't read the memory speed on this PC."; for (int i = 0; i < 4; i++) memVal[i].Text = "not available"; return; }
+                Color good = Ui.Accent, warn = Color.FromArgb(220, 150, 60);
+                memVal[0].Text = (r.Type.Length > 0 ? r.Type + ", " : "") + r.TotalGb + " GB in " + r.Sticks + (r.Sticks == 1 ? " stick" : " sticks");
+                memVal[1].Text = r.Running + " MT/s"; memVal[2].Text = r.Rated + " MT/s" + (r.RatedFromName ? "  (from the part number)" : "");
+                memVal[3].Text = r.Sticks == 1 ? "Single (one stick)" : r.Sticks % 2 == 0 ? "Dual or better ✓" : r.Sticks + " sticks";
+                memVal[1].ForeColor = r.AtMax && !r.Maybe ? good : warn; memVal[2].ForeColor = Ui.Text;
+                memVal[3].ForeColor = r.Sticks == 1 ? warn : Ui.Text;
+                string v;
+                if (r.Maybe) v = "Standard speed. If your kit is sold as faster (check the box), turn on " + (r.Type == "DDR5" ? "EXPO or XMP" : "XMP (or DOCP / EXPO)") + " in the BIOS.";
+                else if (r.AtMax) v = "Running at its top speed ✓";
+                else if (r.Rated > r.Running) v = "Slower than rated: " + r.Running + " of " + r.Rated + " MT/s. In the BIOS, turn on " + (r.Type == "DDR5" ? "EXPO or XMP" : "XMP (or DOCP / EXPO)") + " to get full speed.";
+                else v = "Slower than rated. Turn on XMP or EXPO in the BIOS.";
+                if (r.Sticks == 1) v += " Two sticks would also be faster.";
+                memVerdict.Text = v; memVerdict.ForeColor = r.AtMax && !r.Maybe && r.Sticks != 1 ? good : warn;
+            });
+        }
+
+        // ---- "Ready for games" card (Your PC): Secure Boot / TPM 2.0 that anti-cheat asks for
+        CardPanel ypReady; Label[] readyVal = new Label[4]; Label readyGames, readyFix; Button readyBtn;
+        bool readyDone, readyBusy;
+
+        void BuildGameReadyCard(Panel p)
+        {
+            ypReady = new CardPanel { Bounds = new Rectangle(0, 700, 642, 300), Title = "Ready for online games?" };
+            p.Controls.Add(ypReady);
+            string[] names = { "Secure Boot", "TPM 2.0", "Memory integrity", "2023 Secure Boot keys" };
+            for (int i = 0; i < 4; i++)
+            {
+                ypReady.Controls.Add(new Label { Text = names[i], Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(16, 36 + i * 26), Size = new Size(200, 24), UseMnemonic = false });
+                readyVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(220, 36 + i * 26), Size = new Size(410, 24), UseMnemonic = false, AutoEllipsis = true };
+                ypReady.Controls.Add(readyVal[i]);
+            }
+            readyGames = new Label { Text = "Checking...", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 146), Size = new Size(614, 58), UseMnemonic = false };
+            ypReady.Controls.Add(readyGames);
+            readyFix = new Label { Text = "", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 206), Size = new Size(614, 52), UseMnemonic = false };
+            ypReady.Controls.Add(readyFix);
+            readyBtn = Ui.MakeButton("Restart into BIOS", new Rectangle(384, 258, 246, 34), false);
+            readyBtn.Visible = false;
+            readyBtn.Click += delegate
+            {
+                try
+                {
+                    if (MessageBox.Show(this, "Your PC will restart now and open its BIOS / UEFI settings. Save your work first. Continue?", "Restart into BIOS", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    var psi = new ProcessStartInfo("shutdown.exe", "/r /fw /t 3") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
+                    Process.Start(psi);
+                }
+                catch { SetStatus("Couldn't restart into the BIOS. Restart and press the BIOS key (often Del or F2)."); }
+            };
+            ypReady.Controls.Add(readyBtn);
+        }
+
+        void RefreshGameReady()
+        {
+            if (readyDone || readyBusy || ypReady == null) return;
+            readyBusy = true;
+            GameReady.Result r = null;
+            RunInBackground(() => { try { r = GameReady.Read(); } catch { } }, () =>
+            {
+                readyBusy = false; readyDone = true;
+                if (r == null) { readyGames.Text = "Couldn't check this PC."; return; }
+                Color good = Ui.Accent, warn = Color.FromArgb(220, 150, 60);
+                string[] v = {
+                    r.SecureBoot == 1 ? "On ✓" : r.SecureBoot == -2 ? "Not available (old BIOS mode)" : r.SecureBoot == 0 ? "Off" : "unknown",
+                    r.Tpm == 2 ? "On ✓" : r.Tpm == 1 ? "Only version 1.2" : r.Tpm == 0 ? "Not found or off" : "unknown",
+                    r.Hvci == 1 ? "On (Battlefield 6 and Rainbow Six like it)" : "Off (only a few games ask for it)",
+                    r.Keys == 1 ? "Installed ✓" : r.Keys == 0 ? "Not installed yet" : "not reported by this Windows" };
+                Color[] c = { r.SecureBoot == 1 ? good : warn, r.Tpm == 2 ? good : warn, r.Hvci == 1 ? good : Ui.Muted, r.Keys == 1 ? good : r.Keys == 0 ? warn : Ui.Muted };
+                for (int i = 0; i < 4; i++) { readyVal[i].Text = v[i]; readyVal[i].ForeColor = c[i]; }
+                var ok = new List<string>(); var no = new List<string>();
+                foreach (var g in GameReady.Games) (GameReady.Ok(r, g) ? ok : no).Add(g.Name);
+                string t = "";
+                if (ok.Count > 0) t += "Ready ✓  " + string.Join(", ", ok.ToArray());
+                if (no.Count > 0) t += (t.Length > 0 ? "\n" : "") + "Will be blocked or limited:  " + string.Join(", ", no.ToArray());
+                readyGames.Text = t; readyGames.ForeColor = no.Count == 0 ? good : warn;
+                string fix = GameReady.Fix(r);
+                readyFix.Text = fix.Length > 0 ? fix : "All set. Anti-cheat in these games won't complain about Secure Boot or the TPM. Axiontune only reads this and never changes it.";
+                readyFix.ForeColor = fix.Length > 0 ? Ui.Text : Ui.Muted;
+                readyBtn.Visible = !StoreBuild.On && (r.SecureBoot != 1 || r.Tpm != 2);
             });
         }
 
@@ -28400,7 +28783,7 @@ namespace MouseSettingsApp
             bool winPage = index <= 2 || index == 10 || index == PageKb;
             if (undoBtn != null) undoBtn.Visible = defaultsBtn.Visible = winPage;
             if (index == PageApp) RefreshAppPage();
-            if (index == PageKb) { RefreshKeyboardInfo(); RefreshKeyboardRate(); }
+            if (index == PageKb) { RefreshKeyboardInfoAsync(); RefreshKeyboardRate(); }
             if (index == PageKr && !krBusy) LoadKeyResponse();
             if (index == PageKl) LoadLights();
             if (index == PageNet && !netBusy) LoadNetwork();
@@ -28432,11 +28815,11 @@ namespace MouseSettingsApp
             if (index == PageKt) { if (travelKb == null) StartTravelTest(); } else if (travelKb != null) StopTravelTest();
             if (index == PageHw || index == PageDpi)
             {
-                if (logi == null) RefreshMouseInfo();
+                if (logi == null) RefreshMouseInfoAsync();
                 UpdateDpiInfo();
                 StartLogiSearch();
             }
-            if (index == PageMon || index == PageMonTest || index == PageMonOsd) RefreshMonitorPage();
+            if (index == PageMon || index == PageMonTest || index == PageMonOsd) RefreshMonitorPageAsync();
             if (index == PageTest) tester.Focus();
             if (index == PageKeys) { keyTester.Focus(); UpdateKeyInfo(); }
         }
@@ -31178,7 +31561,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.83";
+        public const string Version = "2.0.91";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.";
 #if STORE
@@ -31823,6 +32206,7 @@ namespace MouseSettingsApp
         [STAThread]
         public static void Main(string[] args)
         {
+            try { ThreadPool.SetMinThreads(32, 32); } catch { }   // tabs read hardware in the background; don't make them queue behind slow reads
             try { SetDllDirectory(""); } catch { }   // never load a DLL from the folder Axiontune happened to be started in
             // Started by Axiontune with Windows' admin OK to change network adapter settings: do only that, with no window.
             foreach (var a in args)
@@ -33169,6 +33553,9 @@ namespace MouseSettingsApp
                 text = new TextBox { Location = new Point(12, 260), Size = new Size(638, 114), Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = Ui.Small, BackColor = Ui.Page, ForeColor = Ui.Text };
                 findBtn = Ui.MakeButton("Find missing games", new Rectangle(356, 114, 306, 46), true);   // big and bright: one button, next to the other two
                 findBtn.Click += delegate { if (scanning) return; findBtn.Enabled = false; findBtn.Text = "Looking..."; note.Text = "Looking in every launcher and game folder..."; Reload(true); };
+                list.Height = list.HeightForRows(3);
+                text.Top = list.Bottom + 8;
+                text.Height = Math.Max(3, (386 - 12 - text.Top - 16) / text.Font.Height) * text.Font.Height + 16;   // whole lines only: no half-cut line at the bottom
                 gc.Controls.AddRange(new Control[] { list, Ui.Framed(text) });
                 copy = null;
                 Controls.AddRange(new Control[] { pc, apply, undo, findBtn, note, gc });
@@ -33379,6 +33766,8 @@ namespace MouseSettingsApp
 
         int Gap { get { return Math.Max(4, (int)Math.Round(8 * Ui.Zoom)); } }
         int TileH { get { return (int)Math.Round(54 * Ui.Zoom); } }
+        // A height that shows whole rows of tiles only (the wheel moves one row at a time), so no tile is ever cut off at the top or bottom.
+        public int HeightForRows(int rows) { return Gap + rows * (TileH + Gap); }
         int TileW { get { return (Width - Gap * 3) / 2; } }
         Rectangle TileRect(int i) { return new Rectangle(Gap + (i % 2) * (TileW + Gap), Gap + (i / 2) * (TileH + Gap) - scroll, TileW, TileH); }
         int ContentH { get { return Gap + ((Names.Count + 1) / 2) * (TileH + Gap); } }

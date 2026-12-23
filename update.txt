@@ -1,6 +1,6 @@
-version=2.0.83
+version=2.0.91
 notes=Safer changes to Windows, signing out always takes your name off the list, and Count me says exactly what it sends.
-Axiontune.cs=e5e9a62491c94749290bd747c31b7ad85e7f0edcc7c6068e925e8405fce0704c
+Axiontune.cs=2c8578059c49526d3045573e42e61ea003a644ff04ec222a21a0f2cbfa73f7b1
 Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=ae0326c9caba43c6c3974c61861848c50727351e0b2185f1fc898933a28dfc1d
+Axiontune.cs.gz=ecddabed568e580bb3b1fe3ae1053f075169d50bdbafc98ad9bbfee09dd1d4a9
