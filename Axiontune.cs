@@ -2944,6 +2944,7 @@ namespace MouseSettingsApp
         }
         const string AdInfo = @"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
         const string Content = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
+        const string Privacy = @"Software\Microsoft\Windows\CurrentVersion\Privacy";
         const string SearchPol = @"Software\Policies\Microsoft\Windows\Explorer";
 
         static bool Animations() { int v = 0; Native.SpiGetInt(0x1042, 0, ref v, 0); return v != 0; }   // SPI_GETCLIENTAREAANIMATION
@@ -3271,6 +3272,42 @@ namespace MouseSettingsApp
                 Set = on => SetDword(Content, "SubscribedContent-338388Enabled", on ? 1 : 0),
                 Raw = () => DwordRaw(Content, "SubscribedContent-338388Enabled"),
                 Restore = r => DwordRestore(Content, "SubscribedContent-338388Enabled", r)
+            },
+            new Item
+            {
+                Key = "lockads", Name = "Tips and ads on the lock screen", Best = false,
+                Desc = "Windows adds fun facts and promoted tips over the lock screen picture. Off keeps it clean.",
+                Get = () => (GetDword(Content, "RotatingLockScreenOverlayEnabled") ?? 1) != 0,
+                Set = on => SetDword(Content, "RotatingLockScreenOverlayEnabled", on ? 1 : 0),
+                Raw = () => DwordRaw(Content, "RotatingLockScreenOverlayEnabled"),
+                Restore = r => DwordRestore(Content, "RotatingLockScreenOverlayEnabled", r)
+            },
+            new Item
+            {
+                Key = "settingsads", Name = "Suggestions in Settings", Best = false,
+                Desc = "Settings shows suggested apps and offers. Off hides them.",
+                Get = () => (GetDword(Content, "SubscribedContent-338393Enabled") ?? 1) != 0,
+                Set = on => SetDword(Content, "SubscribedContent-338393Enabled", on ? 1 : 0),
+                Raw = () => DwordRaw(Content, "SubscribedContent-338393Enabled"),
+                Restore = r => DwordRestore(Content, "SubscribedContent-338393Enabled", r)
+            },
+            new Item
+            {
+                Key = "tailored", Name = "Tailored tips from your activity", Best = false,
+                Desc = "Windows uses your diagnostic data to tailor tips and ads. Off stops that.",
+                Get = () => (GetDword(Privacy, "TailoredExperiencesWithDiagnosticDataEnabled") ?? 1) != 0,
+                Set = on => SetDword(Privacy, "TailoredExperiencesWithDiagnosticDataEnabled", on ? 1 : 0),
+                Raw = () => DwordRaw(Privacy, "TailoredExperiencesWithDiagnosticDataEnabled"),
+                Restore = r => DwordRestore(Privacy, "TailoredExperiencesWithDiagnosticDataEnabled", r)
+            },
+            new Item
+            {
+                Key = "welcomeads", Name = "\"Welcome\" screens after updates", Best = false,
+                Desc = "Windows shows a full-screen welcome or setup offer after updates. Off skips it.",
+                Get = () => (GetDword(Content, "SubscribedContent-310093Enabled") ?? 1) != 0,
+                Set = on => SetDword(Content, "SubscribedContent-310093Enabled", on ? 1 : 0),
+                Raw = () => DwordRaw(Content, "SubscribedContent-310093Enabled"),
+                Restore = r => DwordRestore(Content, "SubscribedContent-310093Enabled", r)
             },
             new Item
             {
@@ -24574,8 +24611,8 @@ namespace MouseSettingsApp
             bool showDrv = (hide & 16) == 0;
             ypDrv.Visible = showDrv;
             Place(ypDriverLines, new Rectangle(12, 78, 618, ypRowsH + 4));
-            Place(ypDrv, new Rectangle(0, ypLive.Visible ? 44 + liveH + 12 : 44, 642, 78 + ypRowsH + 4 + 14));
-            int biosTop = (showDrv ? (ypLive.Visible ? 44 + liveH + 12 : 44) + 78 + ypRowsH + 4 + 14 : (ypLive.Visible ? 44 + liveH : 44)) + 12;
+            Place(ypDrv, new Rectangle(0, anyRows ? 44 + liveH + 12 : 44, 642, 78 + ypRowsH + 4 + 14));
+            int biosTop = (showDrv ? (anyRows ? 44 + liveH + 12 : 44) + 78 + ypRowsH + 4 + 14 : (anyRows ? 44 + liveH : 44)) + 12;
             if (ypBios != null) Place(ypBios, new Rectangle(0, biosTop, 642, 160));
             int memTop = biosTop + 160 + 12;
             if (ypMem != null) Place(ypMem, new Rectangle(0, memTop, 642, 196));
@@ -31710,7 +31747,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.105";
+        public const string Version = "2.0.108";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Fixed Community showing your mouse as your keyboard when a mouse and a keyboard are both Razer.";
 #if STORE

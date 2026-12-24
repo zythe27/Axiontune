@@ -1,6 +1,6 @@
-version=2.0.105
-notes=New Optimization switches: stop Windows installing promoted apps by itself, and hide suggested apps in Start.
-Axiontune.cs=d1834bee5f4ba28942b57b2c795f685523bd32039d87d12688a8c5176fbe56cb
+version=2.0.108
+notes=Fixes the Your PC tab so the Drivers card no longer covers the live tiles. New Optimization switches: tips and ads on the lock screen, suggestions in Settings, tailored tips from your activity, welcome screens after updates.
+Axiontune.cs=bbc318541a40004074eea276928097f837acc10b5e152fd42c982a0152775f1b
 Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=8fc7d4b94a45aa3f1d44ce5ebadbf35cd302b22e44fdca5a22c4cf0aaf863fcc
+Axiontune.cs.gz=0c73af67f1fb65fc1f167748b29cada66b9f692d5a8b7f7f14342ec444a8dd8b
