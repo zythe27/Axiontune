@@ -5324,13 +5324,18 @@ namespace MouseSettingsApp
             }
             return string.Join(",", tokens);
         }
-        public static string ReadText(string prefix, long slot)
+        public static string ReadText(string prefix, long slot) { bool failed; return ReadText(prefix, slot, out failed); }
+        // failed = a read didn't go through (busy service), so the text may be cut short. A failed read is tried again, not taken for "nothing there".
+        public static string ReadText(string prefix, long slot, out bool failed)
         {
+            failed = false;
             var sb = new StringBuilder();
             for (int j = 0; j < 4; j++)
             {
                 long v = Read(prefix + slot + "-" + j);
-                if (v <= 0) break;
+                for (int again = 0; v < 0 && again < 3; again++) { Thread.Sleep(700); v = Read(prefix + slot + "-" + j); }
+                if (v < 0) { failed = true; break; }
+                if (v == 0) break;
                 bool end = false;
                 for (int i = 0; i < 8; i++) { int k = (int)(v % 65); v /= 65; if (k == 0) { end = true; break; } sb.Append(Abc[k - 1]); }
                 if (end) break;
@@ -5660,7 +5665,7 @@ namespace MouseSettingsApp
         class Seen { public User U; public long Sig; public DateTime When; }
         static readonly Dictionary<int, Seen> seen = new Dictionary<int, Seen>();
         static bool cacheLoaded;
-        static string CacheFile { get { return Path.Combine(Store.DataDir, "community-cache.txt"); } }
+        static string CacheFile { get { return Path.Combine(Store.DataDir, "community-cache2.txt"); } }
         // The last list is kept on disk, so the page shows people at once on the next start while the list updates.
         public static List<User> LoadCache()
         {
@@ -5718,17 +5723,20 @@ namespace MouseSettingsApp
                 if (old != null && old.Sig == sig && DateTime.UtcNow - old.When < maxAge) { lock (users) users[i] = old.U; }
                 else
                 {
-                    string name = Counter.ReadText("ut-", slot);
+                    bool bad;
+                    string name = Counter.ReadText("ut-", slot, out bad);
                     if (string.IsNullOrEmpty(name)) return;
                     var u = new User { Name = name, Slot = slot };
                     for (int j = 0; j < 12; j++)
                     {
-                        string t = Counter.ReadText("ug" + slot + "-", j);
+                        bool f;
+                        string t = Counter.ReadText("ug" + slot + "-", j, out f);
+                        if (f) bad = true;   // a read failed: the list may be cut short, so it is not kept and is read again next time
                         if (t.Length < 3) break;
                         u.Gear.Add(t);
                     }
                     lock (users) users[i] = u;
-                    lock (seen) seen[slot] = new Seen { U = u, Sig = sig, When = DateTime.UtcNow };
+                    if (!bad) lock (seen) seen[slot] = new Seen { U = u, Sig = sig, When = DateTime.UtcNow };
                 }
                 if (progress != null) progress(Snapshot(users));
             });
@@ -31747,9 +31755,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.108";
+        public const string Version = "2.0.109";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Fixed Community showing your mouse as your keyboard when a mouse and a keyboard are both Razer.";
+        public const string WhatsNew = "Community profiles no longer lose the keyboard or monitor when the list service is busy.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
