@@ -3256,6 +3256,24 @@ namespace MouseSettingsApp
             },
             new Item
             {
+                Key = "silentinstalls", Name = "Windows installing apps by itself", Best = true,
+                Desc = "Windows can quietly add promoted apps and games. Off stops them using disk space and background time.",
+                Get = () => (GetDword(Content, "SilentInstalledAppsEnabled") ?? 1) != 0,
+                Set = on => SetDword(Content, "SilentInstalledAppsEnabled", on ? 1 : 0),
+                Raw = () => DwordRaw(Content, "SilentInstalledAppsEnabled"),
+                Restore = r => DwordRestore(Content, "SilentInstalledAppsEnabled", r)
+            },
+            new Item
+            {
+                Key = "startads", Name = "Suggested apps in Start", Best = false,
+                Desc = "Start shows app suggestions. Off keeps the menu clean and stops it fetching them.",
+                Get = () => (GetDword(Content, "SubscribedContent-338388Enabled") ?? 1) != 0,
+                Set = on => SetDword(Content, "SubscribedContent-338388Enabled", on ? 1 : 0),
+                Raw = () => DwordRaw(Content, "SubscribedContent-338388Enabled"),
+                Restore = r => DwordRestore(Content, "SubscribedContent-338388Enabled", r)
+            },
+            new Item
+            {
                 Key = "bgapps", Name = "Apps running in the background", Best = false,
                 Desc = "Store apps can keep working when closed. Off frees up memory and processor time.",
                 Get = () => (GetDword(BgApps, "GlobalUserDisabled") ?? 0) == 0,
@@ -31692,7 +31710,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.104";
+        public const string Version = "2.0.105";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Fixed Community showing your mouse as your keyboard when a mouse and a keyboard are both Razer.";
 #if STORE

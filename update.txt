@@ -1,6 +1,6 @@
-version=2.0.104
-notes=Fixed Community showing your mouse as your keyboard when a mouse and a keyboard are both Razer.
-Axiontune.cs=cb9228c74acfb4ae5a163cc2e572adc25e3d4d4b157ed513c53ade5a97fe9772
+version=2.0.105
+notes=New Optimization switches: stop Windows installing promoted apps by itself, and hide suggested apps in Start.
+Axiontune.cs=d1834bee5f4ba28942b57b2c795f685523bd32039d87d12688a8c5176fbe56cb
 Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=2d93d10e54d63c21d2519b1604fe2e8e100480240879953e6032a50e7a1b2ff1
+Axiontune.cs.gz=8fc7d4b94a45aa3f1d44ce5ebadbf35cd302b22e44fdca5a22c4cf0aaf863fcc
