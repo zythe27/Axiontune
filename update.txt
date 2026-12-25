@@ -1,6 +1,6 @@
 version=2.0.115
 notes=Optimization: new switch to stop Windows keeping an activity history of the apps and games you open.
-Axiontune.cs=1063d8d2b44e63a07fb36bbf28f31e84a015e7b321548b013b269545087ef570
+Axiontune.cs=c2be0884096fb359c87cd265af69dcdbb0bc965a80e3507099d967fcb09ea56d
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=e85b3460e06d7873049f4ffbca977623f0e5794890bf624001bc97a56ad6ffaa
+Axiontune.cs.gz=4c45d93af9ac60fea30dcaf1d09c14e4019c7fab3e011c325441c7db4b5784e8

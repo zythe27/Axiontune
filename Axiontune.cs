@@ -27194,7 +27194,7 @@ namespace MouseSettingsApp
             }
             if (hiddenHere > 0)
             {
-                var show = Ui.MakeButton("Show people you reported (" + hiddenHere + ")", new Rectangle(0, y + 6, 300, 34), false);
+                var show = Ui.MakeButton("Show hidden people (" + hiddenHere + ")", new Rectangle(0, y + 6, 300, 34), false);
                 show.Click += delegate { try { Store.ComHidden = ""; } catch { } LoadCommunity(true); };
                 comBody.Controls.Add(show);
                 y += 46;
@@ -27230,6 +27230,15 @@ namespace MouseSettingsApp
 
         void OpenPage(string url) { try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { SetStatus("Couldn't open your browser. The page is " + url); } }
 
+        // Hides a member on this PC only (nothing is sent anywhere). "Show hidden people" on the list brings everyone back.
+        void HideCommunityUser(Community.User u)
+        {
+            try { Store.ComHidden = string.Join(",", Store.ComHidden.Split(',').Where(x => x.Length > 0).Concat(new[] { u.Name.ToLowerInvariant() }).Distinct().ToArray()); } catch { }
+            comUser = null;
+            FillCommunity(comNames);
+            SetStatus(u.Name + " is hidden on this PC. Use \"Show hidden people\" at the bottom of the list to bring everyone back.");
+        }
+
         // Hides a member here right away and opens the report page, where the user can say what is wrong.
         void ReportCommunityUser(Community.User u)
         {
@@ -27254,6 +27263,9 @@ namespace MouseSettingsApp
                 var report = Ui.MakeButton("Report", new Rectangle(120, 0, 110, 34), false);
                 report.Click += delegate { ReportCommunityUser(u); };
                 comBody.Controls.Add(report);
+                var hideBtn = Ui.MakeButton("Hide", new Rectangle(240, 0, 110, 34), false);
+                hideBtn.Click += delegate { HideCommunityUser(u); };
+                comBody.Controls.Add(hideBtn);
             }
             string tn = u.Name.ToLowerInvariant();
             var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
@@ -31255,7 +31267,7 @@ namespace MouseSettingsApp
     {
         public const string Version = "2.0.115";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Safer: Axiontune now blocks more ways other programs or bad files could misuse its admin rights.";
+        public const string WhatsNew = "Optimization: new switch to stop Windows keeping an activity history of the apps and games you open.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
