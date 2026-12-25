@@ -5426,12 +5426,39 @@ namespace MouseSettingsApp
             }
         }
 
-        static readonly string[] Bad = { "fuck", "shit", "nigg", "fag", "cunt", "bitch", "whore", "slut", "rape", "hitler", "nazi", "retard", "porn", "cock", "dick", "pussy" };
+        // Bad words found anywhere in a name, and ones that could sit inside normal names (Grapes, Hancock, Spicy) so only count at the start or as the whole name.
+        static readonly string[] Bad = { "fuck", "shit", "nigg", "bitch", "whore", "slut", "hitler", "nazi", "retard", "pussy", "faggot", "chink", "tranny", "bastard", "asshole", "jizz", "kkk", "molest", "pedophile", "rapist" };
+        static readonly string[] BadStart = { "cunt", "fag", "rape", "porn", "cock", "dick", "kike", "pedo" };
+        // Lower case, look-alike digits turned back into letters, dashes dropped (f-u-c-k, fvck, 5h1t, fuuck all get found).
+        static string NameForm(string n, bool dropDigits)
+        {
+            var sb = new StringBuilder();
+            foreach (char ch in (n ?? "").ToLowerInvariant())
+            {
+                char c = ch;
+                if (c == '0') c = 'o'; else if (c == '1') c = 'i'; else if (c == '3') c = 'e'; else if (c == '4') c = 'a'; else if (c == '5') c = 's'; else if (c == '7') c = 't';
+                else if (c == '-' || (dropDigits && char.IsDigit(c))) continue;
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+        public static bool BadName(string n)
+        {
+            foreach (string f in new[] { NameForm(n, false), NameForm(n, true), NameForm(n, false).Replace('v', 'u'), NameForm(n, false).Replace('i', 'l') })
+            {
+                string sq = Regex.Replace(f, "(.)\\1+", "$1");
+                if (Bad.Any(w => f.Contains(w))) return true;
+                if (Bad.Any(w => { string x = Regex.Replace(w, "(.)\\1+", "$1"); return x.Length >= 4 && sq.Contains(x); })) return true;
+                if (BadStart.Any(w => f.StartsWith(w)) || f.EndsWith("cunt")) return true;
+            }
+            return false;
+        }
         public static string NameProblem(string n)
         {
             if (!Regex.IsMatch(n ?? "", "^[A-Za-z0-9-]{3,16}$")) return "Use 3 to 16 letters, numbers or -.";
-            string low = n.ToLowerInvariant();
-            if (Bad.Any(b => low.Contains(b))) return "Pick a different name.";
+            if (Regex.Matches(n, "[A-Za-z]").Count < 2) return "Use at least 2 letters.";
+            if (Regex.IsMatch(n, "(.)\\1{3,}") || Regex.IsMatch(n, "^[Il1-]+$") || Regex.IsMatch(n, "^[0-9-]+$")) return "That name is hard to read. Try another one.";
+            if (BadName(n)) return "Pick a different name.";
             return null;
         }
 
@@ -5656,7 +5683,7 @@ namespace MouseSettingsApp
         static bool Allowed(User u)
         {
             string n = u.Name.ToLowerInvariant();
-            return !Bad.Any(b => n.Contains(b)) && !Removed.Contains(n);
+            return !BadName(u.Name) && !Removed.Contains(n);
         }
         // The page where a name is reported to the maker, filled in with the name.
         public static string ReportUrl(string name)
@@ -27157,7 +27184,7 @@ namespace MouseSettingsApp
             }
             if (hiddenHere > 0)
             {
-                var show = Ui.MakeButton("Show people you reported (" + hiddenHere + ")", new Rectangle(0, y + 6, 300, 34), false);
+                var show = Ui.MakeButton("Show hidden people (" + hiddenHere + ")", new Rectangle(0, y + 6, 300, 34), false);
                 show.Click += delegate { try { Store.ComHidden = ""; } catch { } LoadCommunity(true); };
                 comBody.Controls.Add(show);
                 y += 46;
@@ -27193,6 +27220,15 @@ namespace MouseSettingsApp
 
         void OpenPage(string url) { try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { SetStatus("Couldn't open your browser. The page is " + url); } }
 
+        // Hides a member on this PC only (nothing is sent anywhere). "Show hidden people" on the list brings everyone back.
+        void HideCommunityUser(Community.User u)
+        {
+            try { Store.ComHidden = string.Join(",", Store.ComHidden.Split(',').Where(x => x.Length > 0).Concat(new[] { u.Name.ToLowerInvariant() }).Distinct().ToArray()); } catch { }
+            comUser = null;
+            FillCommunity(comNames);
+            SetStatus(u.Name + " is hidden on this PC. Use \"Show hidden people\" at the bottom of the list to bring everyone back.");
+        }
+
         // Hides a member here right away and opens the report page, where the user can say what is wrong.
         void ReportCommunityUser(Community.User u)
         {
@@ -27217,6 +27253,9 @@ namespace MouseSettingsApp
                 var report = Ui.MakeButton("Report", new Rectangle(120, 0, 110, 34), false);
                 report.Click += delegate { ReportCommunityUser(u); };
                 comBody.Controls.Add(report);
+                var hideBtn = Ui.MakeButton("Hide", new Rectangle(240, 0, 110, 34), false);
+                hideBtn.Click += delegate { HideCommunityUser(u); };
+                comBody.Controls.Add(hideBtn);
             }
             string tn = u.Name.ToLowerInvariant();
             var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
@@ -31216,9 +31255,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.113";
+        public const string Version = "2.0.114";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Safer: Axiontune now blocks more ways other programs or bad files could misuse its admin rights.";
+        public const string WhatsNew = "Community: stricter name check (spaced or number-swapped bad words, unreadable names) and a Hide button on profiles.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
