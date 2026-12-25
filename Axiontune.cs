@@ -2881,7 +2881,7 @@ namespace MouseSettingsApp
         // Power plans, by powercfg (switching plans needs no admin).
         static string PowerCfg(string args)
         {
-            var psi = new ProcessStartInfo("powercfg.exe", args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
+            var psi = new ProcessStartInfo(Store.Sys("powercfg.exe"), args) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true };
             using (var p = Process.Start(psi))
             {
                 string o = p.StandardOutput.ReadToEnd();
@@ -3679,7 +3679,7 @@ namespace MouseSettingsApp
             static void Start()
             {
                 state = -1;
-                foreach (var p in new[] { "nvml.dll", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvml.dll") })
+                foreach (var p in new[] { Store.Sys("nvml.dll"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvml.dll") })
                     if (LoadLibrary(p) != IntPtr.Zero) { state = 0; break; }
                 if (state != 0) return;
                 state = -1;
@@ -3825,7 +3825,7 @@ namespace MouseSettingsApp
             try
             {
                 string script = "try { Checkpoint-Computer -Description 'Axiontune: before Optimize my PC' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction SilentlyContinue; exit 0 } catch { exit 1 }";
-                var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)))
+                var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Store.PsCode(script))
                 { UseShellExecute = false, CreateNoWindow = true };
                 using (var p = Process.Start(psi))
                 {
@@ -4339,6 +4339,7 @@ namespace MouseSettingsApp
             {
                 string v;
                 if (!b.TryGetValue(it.Key, out v)) continue;
+                if (v != it.Gaming && v != it.Default) continue;   // only a value this setting can have goes into the other app's file
                 if (Running(it)) { keep[it.Key] = v; waiting++; continue; }
                 try { Set(it, v); n++; } catch { keep[it.Key] = v; }
             }
@@ -4565,7 +4566,7 @@ namespace MouseSettingsApp
         {
             if (a == null || !SafeAlias.IsMatch(a.Alias)) return "Axiontune can't change this adapter (unusual name).";
             System.Net.IPAddress tmp;
-            if (servers != null && servers.Any(s => !System.Net.IPAddress.TryParse(s, out tmp))) return "That DNS address doesn't look right.";
+            if (servers != null && servers.Any(s => !Regex.IsMatch(s, @"\A[0-9A-Fa-f:.]{2,45}\z") || !System.Net.IPAddress.TryParse(s, out tmp))) return "That DNS address doesn't look right.";
 #if STORE
             if (!AdminStart.IsAdmin)
             {
@@ -4579,7 +4580,7 @@ namespace MouseSettingsApp
                                    : "Set-DnsClientServerAddress -InterfaceAlias '" + a.Alias + "' -ServerAddresses @(" + string.Join(",", servers.Select(s => "'" + s + "'")) + "); ")
                 + "Clear-DnsClientCache"
                 + (servers == null ? "" : "; $now = @((Get-DnsClientServerAddress -InterfaceAlias '" + a.Alias + "' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses); if ($now.Count -gt 0 -and $now -notcontains '" + servers.First(s => !s.Contains(":")) + "') { exit 3 }");
-            string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -EncodedCommand " + Store.PsCode(script);
             string conhost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
             bool headless = Store.Headless;
             try
@@ -5709,7 +5710,7 @@ namespace MouseSettingsApp
         static List<User> Snapshot(User[] users)
         {
             User[] c; lock (users) c = (User[])users.Clone();
-            return c.Where(u => u != null && Allowed(u)).GroupBy(u => u.Name, StringComparer.OrdinalIgnoreCase).Select(gr => gr.Last()).OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            return c.Where(u => u != null && Allowed(u)).GroupBy(u => u.Name, StringComparer.OrdinalIgnoreCase).Select(gr => gr.First())   /* two with one name: the one who had it first */.OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
         // progress (optional) is called with the people found so far, so the page can fill in while the rest is read.
         public static List<User> ReadNames(bool force, Action<List<User>> progress)
@@ -6508,7 +6509,7 @@ namespace MouseSettingsApp
 #if STORE
             if (!AdminStart.IsAdmin) return AskAdmin("u\t" + mbps, "change your upload limit");
 #endif
-            string errFile = Path.Combine(Path.GetTempPath(), "axiontune_uplimit.txt");
+            string errFile = Path.Combine(Path.GetTempPath(), "axiontune_uplimit_" + Guid.NewGuid().ToString("N") + ".txt");
             try { File.Delete(errFile); } catch { }
             var sb = new StringBuilder("$ErrorActionPreference = 'Stop'\r\ntry {\r\n");
             sb.Append("  Get-NetQosPolicy -PolicyStore localhost -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '" + LimitName + "*' -or $_.Name -like '" + OldLimitName + "*' } | ForEach-Object { Remove-NetQosPolicy -Name $_.Name -PolicyStore localhost -Confirm:$false }\r\n");
@@ -6520,7 +6521,7 @@ namespace MouseSettingsApp
                 sb.Append("  Get-NetAdapterBinding -ComponentID ms_pacer -ErrorAction SilentlyContinue | Where-Object { -not $_.Enabled } | ForEach-Object { Enable-NetAdapterBinding -Name $_.Name -ComponentID ms_pacer }\r\n");
             }
             sb.Append("  gpupdate /target:computer /force | Out-Null\r\n  exit 0\r\n");
-            sb.Append("} catch { [IO.File]::WriteAllText('" + errFile.Replace("'", "''") + "', $_.Exception.Message); exit 1 }\r\n");
+            sb.Append("} catch { [IO.File]::WriteAllText('" + Store.PsText(errFile) + "', $_.Exception.Message); exit 1 }\r\n");
             string err = RunElevated(sb.ToString(), errFile, "change your upload limit");
             if (err != null) return err;
             return UploadLimit() == mbps ? null : "Windows didn't keep the change. Try again.";
@@ -6529,7 +6530,7 @@ namespace MouseSettingsApp
         // Runs a PowerShell script as admin with no window (Windows asks first). Null = ran; else what went wrong.
         static string RunElevated(string script, string errFile, string what)
         {
-            string psArgs = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            string psArgs = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Store.PsCode(script);
             string conhost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
             bool headless = Store.Headless;
             try
@@ -6577,7 +6578,7 @@ namespace MouseSettingsApp
 #if STORE
             if (!AdminStart.IsAdmin) return AskAdmin("g\t" + string.Join(",", chosen.Select(g => g.Key)), "change network priority");
 #endif
-            string errFile = Path.Combine(Path.GetTempPath(), "axiontune_gamenet.txt");
+            string errFile = Path.Combine(Path.GetTempPath(), "axiontune_gamenet_" + Guid.NewGuid().ToString("N") + ".txt");
             try { File.Delete(errFile); } catch { }
             var sb = new StringBuilder();
             sb.Append("$ErrorActionPreference = 'Stop'\r\ntry {\r\n");
@@ -6591,9 +6592,9 @@ namespace MouseSettingsApp
             // The QoS Packet Scheduler does the marking: turn it back on where a "tweak" turned it off.
             sb.Append("  Get-NetAdapterBinding -ComponentID ms_pacer -ErrorAction SilentlyContinue | Where-Object { -not $_.Enabled } | ForEach-Object { Enable-NetAdapterBinding -Name $_.Name -ComponentID ms_pacer }\r\n");
             sb.Append("  gpupdate /target:computer /force | Out-Null\r\n  exit 0\r\n");
-            sb.Append("} catch { [IO.File]::WriteAllText('" + errFile.Replace("'", "''") + "', $_.Exception.Message); exit 1 }\r\n");
+            sb.Append("} catch { [IO.File]::WriteAllText('" + Store.PsText(errFile) + "', $_.Exception.Message); exit 1 }\r\n");
 
-            string psArgs = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(sb.ToString()));
+            string psArgs = "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Store.PsCode(sb.ToString());
             string conhost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
             bool headless = Store.Headless;
             try
@@ -6674,7 +6675,7 @@ namespace MouseSettingsApp
         // Runs a PowerShell script with no window and returns what it printed (null when it couldn't run).
         static string RunHidden(string script, int timeoutMs)
         {
-            var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script)))
+            var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Store.PsCode(script))
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8
@@ -6879,7 +6880,7 @@ namespace MouseSettingsApp
         }
 
         // ---- changing
-        static string Q(string s) { return "'" + (s ?? "").Replace("'", "''") + "'"; }
+        static string Q(string s) { return "'" + Store.PsText(s) + "'"; }
 
         // Sets the values (one Windows OK), then restarts each changed adapter once. Returns null when it ran, or why not.
         // Only these can be in a job: an adapter name, a setting's keyword and a value, all plain text.
@@ -6921,7 +6922,7 @@ namespace MouseSettingsApp
             {
                 var sets = ParseJob(Encoding.UTF8.GetString(Convert.FromBase64String(b64)));
                 if (sets == null || sets.Count == 0 || sets.Count > 200) return 2;
-                var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(ScriptFor(sets))))
+                var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Store.PsCode(ScriptFor(sets)))
                 { UseShellExecute = false, CreateNoWindow = true };
                 using (var p = Process.Start(psi)) return p.WaitForExit(85000) ? 0 : 3;
             }
@@ -6948,7 +6949,7 @@ namespace MouseSettingsApp
                 }
                 catch (System.ComponentModel.Win32Exception ex) { if (ex.NativeErrorCode == 1223) return AdminError(ex); }   // otherwise: the way below
             }
-            string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(ScriptFor(sets)));
+            string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + Store.PsCode(ScriptFor(sets));
             string conhost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
             bool headless = Store.Headless;
             try
@@ -7172,10 +7173,10 @@ namespace MouseSettingsApp
 #else
             string code = Store.CodeIn(Store.AppDir);
             if (!File.Exists(code) || !Regex.IsMatch(arg, @"^--admin-[a-z]+=[A-Za-z0-9+/=]*$")) throw new System.ComponentModel.Win32Exception(2);
-            string script = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; Add-Type -Path '" + code.Replace("'", "''")
+            string script = "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; Add-Type -Path '" + Store.PsText(code)
                 + "' -ReferencedAssemblies System.Windows.Forms,System.Drawing -WarningAction SilentlyContinue -ErrorAction Stop; "
                 + "[MouseSettingsApp.Program]::Main([string[]]@('" + arg + "'))";
-            string psArgs = "-NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            string psArgs = "-NoProfile -NonInteractive -STA -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Store.PsCode(script);
             if (psArgs.Length > 30000) throw new System.ComponentModel.Win32Exception(206);
             string conhost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
             bool headless = Store.Headless;
@@ -7262,7 +7263,7 @@ namespace MouseSettingsApp
                 if (sets.Count > 0)
                 {
                     say("P\t" + sets.Count);
-                    var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(ScriptFor(sets))))
+                    var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Store.PsCode(ScriptFor(sets)))
                     { UseShellExecute = false, CreateNoWindow = true };
                     using (var p = Process.Start(psi)) p.WaitForExit(85000);
                     say("Q\t" + sets.Count);
@@ -7331,7 +7332,7 @@ namespace MouseSettingsApp
             }
             if (count == 0) return;
             sb.Append("Restart-NetAdapter -Name " + Q(adapter) + " -Confirm:$false\r\nexit 0\r\n");
-            var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(sb.ToString())))
+            var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand " + Store.PsCode(sb.ToString()))
             { UseShellExecute = false, CreateNoWindow = true };
             using (var p = Process.Start(psi)) p.WaitForExit(60000);
         }
@@ -9684,7 +9685,7 @@ namespace MouseSettingsApp
         static string RunAdmin(string script, string resultFile, int waitMs)
         {
             try { if (File.Exists(resultFile)) File.Delete(resultFile); } catch { }
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            string encoded = Store.PsCode(script);
             string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encoded;
             string conhost = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
             try
@@ -9697,36 +9698,51 @@ namespace MouseSettingsApp
             }
             catch (System.ComponentModel.Win32Exception) { return "Cancelled. Windows needs your OK to change the driver."; }
             string res = File.Exists(resultFile) ? File.ReadAllText(resultFile).Trim() : "";
+            try { File.Delete(resultFile); } catch { }
             return res == "OK" ? null : (res.Length > 0 ? res : "Windows didn't finish the change.");
         }
+
+        // Admin script lines: the file is first copied next to Windows' drivers, where only admins can change it, and that
+        // copy is what gets checked and installed, so it can't be swapped in between. Only this driver, signed by Microsoft,
+        // passes (Microsoft signs many drivers, some with known holes, so the signature alone isn't enough).
+        const string CheckedCopy =
+            "  $new = Join-Path (Split-Path $dst) 'hidusbf-axiontune-new.sys'; $old = Join-Path (Split-Path $dst) 'hidusbf-axiontune-old.sys'\r\n" +
+            "  Copy-Item -LiteralPath $src -Destination $new -Force\r\n" +
+            "  $sig = Get-AuthenticodeSignature -LiteralPath $new\r\n" +
+            "  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Microsoft Windows Hardware Compatibility Publisher*') { throw 'That driver file is not signed by Microsoft, so Axiontune will not install it.' }\r\n" +
+            "  if ((Get-Item -LiteralPath $new).VersionInfo.OriginalFilename -notlike 'hidusbf.sys*') { throw 'That file is a different driver, so Axiontune will not install it.' }\r\n";
+        const string CheckedCopyEnd = "finally { foreach ($f in $new, $old) { if ($f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } }\r\n";
+        // Where an admin script leaves its answer: a new name each time, so nothing can be waiting there.
+        static string ResultFile() { return System.IO.Path.Combine(System.IO.Path.GetTempPath(), "axiontune-driver-" + Guid.NewGuid().ToString("N") + ".txt"); }
 
         // Copies a driver file over the installed one. Returns null on success.
         static string CopyDriver(string src, bool makeBackup)
         {
             string dst = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\hidusbf.sys");
-            string res = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "axiontune-driver-result.txt");
+            string res = ResultFile();
             string bak = BackupFile;
             string s =
-                "$ErrorActionPreference='Stop'; $res='" + res.Replace("'", "''") + "'\r\n" +
+                "$ErrorActionPreference='Stop'; $res='" + Store.PsText(res) + "'\r\n" +
                 "try {\r\n" +
-                "  $src='" + src.Replace("'", "''") + "'; $dst='" + dst.Replace("'", "''") + "'; $bak='" + bak.Replace("'", "''") + "'\r\n" +
+                "  $src='" + Store.PsText(src) + "'; $dst='" + Store.PsText(dst) + "'; $bak='" + Store.PsText(bak) + "'\r\n" +
+                "  if (-not (Test-Path -LiteralPath $src)) { throw 'That driver file is gone.' }\r\n" +
+                CheckedCopy +
                 (makeBackup
-                  ? "  $sig = Get-AuthenticodeSignature -LiteralPath $src\r\n" +
-                    "  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Microsoft Windows Hardware Compatibility Publisher*') { throw 'That file is not signed by Microsoft, so Axiontune will not install it.' }\r\n" +
-                    "  if (-not (Test-Path -LiteralPath $dst)) { throw 'Run the hidusbf Setup.exe once first so Windows has the driver service, then try again.' }\r\n" +
+                  ? "  if (-not (Test-Path -LiteralPath $dst)) { throw 'Run the hidusbf Setup.exe once first so Windows has the driver service, then try again.' }\r\n" +
                     "  try { Checkpoint-Computer -Description 'Axiontune before polling driver' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop } catch { }\r\n" +
                     "  New-Item -ItemType Directory -Force -Path (Split-Path $bak) | Out-Null\r\n" +
                     "  if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak -Force }\r\n"
-                  : "  if (-not (Test-Path -LiteralPath $src)) { throw 'No backup found.' }\r\n") +
-                "  if ((Get-FileHash -LiteralPath $src).Hash -eq (Get-FileHash -LiteralPath $dst).Hash) { Set-Content -LiteralPath $res -Value 'OK'; exit 0 }\r\n" +
+                  : "") +
+                "  if ((Get-FileHash -LiteralPath $new).Hash -eq (Get-FileHash -LiteralPath $dst).Hash) { Set-Content -LiteralPath $res -Value 'OK'; exit 0 }\r\n" +
+                "  if (Test-Path -LiteralPath $dst) { Copy-Item -LiteralPath $dst -Destination $old -Force }\r\n" +
                 "  & sc.exe stop hidusbf | Out-Null; Start-Sleep -Seconds 2\r\n" +
-                "  try { Copy-Item -LiteralPath $src -Destination $dst -Force } catch { throw 'Windows is still using the current driver. Restart the PC once, then press the button again.' }\r\n" +
+                "  try { Copy-Item -LiteralPath $new -Destination $dst -Force } catch { throw 'Windows is still using the current driver. Restart the PC once, then press the button again.' }\r\n" +
                 "  & sc.exe start hidusbf | Out-Null; Start-Sleep -Seconds 1\r\n" +
                 "  if ((& sc.exe query hidusbf | Out-String) -notmatch 'RUNNING') {\r\n" +
-                "    if (Test-Path -LiteralPath $bak) { Copy-Item -LiteralPath $bak -Destination $dst -Force; & sc.exe start hidusbf | Out-Null }\r\n" +
+                "    if (Test-Path -LiteralPath $old) { Copy-Item -LiteralPath $old -Destination $dst -Force; & sc.exe start hidusbf | Out-Null }\r\n" +
                 "    throw 'Windows would not load that driver, so the old one was put back. Nothing else was changed.' }\r\n" +
                 "  Set-Content -LiteralPath $res -Value 'OK'\r\n" +
-                "} catch { Set-Content -LiteralPath $res -Value $_.Exception.Message }\r\n";
+                "} catch { Set-Content -LiteralPath $res -Value $_.Exception.Message }\r\n" + CheckedCopyEnd;
             return RunAdmin(s, res, 180000);
         }
 
@@ -9769,23 +9785,22 @@ namespace MouseSettingsApp
         public static string SetUp(string src, int hz)
         {
             string dst = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\hidusbf.sys");
-            string res = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "axiontune-driver-result.txt");
+            string res = ResultFile();
             var r = Read();
             string inst = r.InstanceId != null && r.InstanceId.IndexOf('\'') < 0 ? r.InstanceId : null;
             string s =
-                "$ErrorActionPreference='Stop'; $res='" + res.Replace("'", "''") + "'\r\n" +
+                "$ErrorActionPreference='Stop'; $res='" + Store.PsText(res) + "'\r\n" +
                 "try {\r\n" +
-                "  $src='" + src.Replace("'", "''") + "'; $dst='" + dst.Replace("'", "''") + "'; $bak='" + BackupFile.Replace("'", "''") + "'\r\n" +
-                "  $sig = Get-AuthenticodeSignature -LiteralPath $src\r\n" +
-                "  if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Microsoft Windows Hardware Compatibility Publisher*') { throw 'That driver file is not signed by Microsoft, so Axiontune will not install it.' }\r\n" +
+                "  $src='" + Store.PsText(src) + "'; $dst='" + Store.PsText(dst) + "'; $bak='" + Store.PsText(BackupFile) + "'\r\n" +
+                CheckedCopy +
                 "  try { Checkpoint-Computer -Description 'Axiontune before polling driver' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop } catch { }\r\n" +
                 "  if (Test-Path -LiteralPath $dst) {\r\n" +
                 "    New-Item -ItemType Directory -Force -Path (Split-Path $bak) | Out-Null\r\n" +
                 "    if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $dst -Destination $bak -Force }\r\n" +
-                "    if ((Get-FileHash -LiteralPath $src).Hash -ne (Get-FileHash -LiteralPath $dst).Hash) {\r\n" +
+                "    if ((Get-FileHash -LiteralPath $new).Hash -ne (Get-FileHash -LiteralPath $dst).Hash) {\r\n" +
                 "      & sc.exe stop hidusbf | Out-Null; Start-Sleep -Seconds 2\r\n" +
-                "      try { Copy-Item -LiteralPath $src -Destination $dst -Force } catch { throw 'Windows is still using the current driver. Restart the PC once, then press the button again.' } }\r\n" +
-                "  } else { Copy-Item -LiteralPath $src -Destination $dst -Force }\r\n" +
+                "      try { Copy-Item -LiteralPath $new -Destination $dst -Force } catch { throw 'Windows is still using the current driver. Restart the PC once, then press the button again.' } }\r\n" +
+                "  } else { Copy-Item -LiteralPath $new -Destination $dst -Force }\r\n" +
                 "  if (-not (Get-Item -LiteralPath 'HKLM:\\" + SvcKey + "' -ErrorAction SilentlyContinue)) {\r\n" +
                 "    & sc.exe create hidusbf type= kernel start= demand error= normal binPath= 'System32\\drivers\\hidusbf.sys' DisplayName= 'hidusbf' | Out-Null\r\n" +
                 "    if (-not (Get-Item -LiteralPath 'HKLM:\\" + SvcKey + "' -ErrorAction SilentlyContinue)) { throw 'Windows would not add the driver. Nothing else was changed.' } }\r\n" +
@@ -9797,7 +9812,7 @@ namespace MouseSettingsApp
                 "    & pnputil.exe /restart-device '" + inst + "' | Out-Null\r\n" +
                 "    throw 'The controller did not start with the faster driver, so Axiontune took it off again. Your controller works like before.' }\r\n") +
                 "  Set-Content -LiteralPath $res -Value 'OK'\r\n" +
-                "} catch { Set-Content -LiteralPath $res -Value $_.Exception.Message }\r\n";
+                "} catch { Set-Content -LiteralPath $res -Value $_.Exception.Message }\r\n" + CheckedCopyEnd;
             string err = RunAdmin(s, res, 240000);
             if (err != null) return err;
             var after = Read();
@@ -9816,8 +9831,8 @@ namespace MouseSettingsApp
                     foreach (var zip in Directory.GetFiles(root, "hidusbf*.zip", SearchOption.TopDirectoryOnly))
                     {
                         string to = System.IO.Path.Combine(root, System.IO.Path.GetFileNameWithoutExtension(zip));
-                        if (Directory.Exists(to) || zip.IndexOf('\'') >= 0) continue;
-                        var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"Expand-Archive -LiteralPath '" + zip + "' -DestinationPath '" + to + "'\"");
+                        if (Directory.Exists(to) || zip.IndexOfAny(new[] { '\'', '\u2018', '\u2019', '\u201A', '\u201B' }) >= 0) continue;
+                        var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + Store.PsCode("Expand-Archive -LiteralPath '" + Store.PsText(zip) + "' -DestinationPath '" + Store.PsText(to) + "'"));
                         psi.UseShellExecute = false; psi.CreateNoWindow = true;
                         using (var p = Process.Start(psi)) p.WaitForExit(120000);
                     }
@@ -9836,7 +9851,7 @@ namespace MouseSettingsApp
             string script = "$ErrorActionPreference = 'Stop'\r\n" + RateScript(hz) +
                 "& pnputil.exe /restart-device '" + r.InstanceId + "' | Out-Null\r\n" +
                 "exit 0\r\n";
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+            string encoded = Store.PsCode(script);
             string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " + encoded;
             // Windows' own "conhost --headless" runs PowerShell with no window at all (a hidden PowerShell
             // still flashes a window, and Windows Terminal can open one). Older Windows falls back to plain PowerShell.
@@ -11524,7 +11539,7 @@ namespace MouseSettingsApp
         {
             nvState = -1;
             IntPtr lib = IntPtr.Zero;
-            foreach (var p in new[] { "nvml.dll", Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvml.dll") })
+            foreach (var p in new[] { Store.Sys("nvml.dll"), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"NVIDIA Corporation\NVSMI\nvml.dll") })
             { lib = LoadLibrary(p); if (lib != IntPtr.Zero) break; }
             if (lib == IntPtr.Zero) return;
             var init = Fn<D0>(lib, "nvmlInit_v2"); var count = Fn<DCount>(lib, "nvmlDeviceGetCount_v2"); var handle = Fn<DHandle>(lib, "nvmlDeviceGetHandleByIndex_v2");
@@ -11561,7 +11576,7 @@ namespace MouseSettingsApp
             apiTried = true;
             try
             {
-                IntPtr lib = LoadLibrary("nvapi64.dll");
+                IntPtr lib = LoadLibrary(Store.Sys("nvapi64.dll"));
                 if (lib == IntPtr.Zero) return false;
                 var q = Fn<DQuery>(lib, "nvapi_QueryInterface");
                 if (q == null) return false;
@@ -11657,7 +11672,7 @@ namespace MouseSettingsApp
             adlState = -1;
             try
             {
-                IntPtr lib = LoadLibrary(IntPtr.Size == 8 ? "atiadlxx.dll" : "atiadlxy.dll");
+                IntPtr lib = LoadLibrary(Store.Sys(IntPtr.Size == 8 ? "atiadlxx.dll" : "atiadlxy.dll"));
                 if (lib == IntPtr.Zero) return false;
                 var create = Fn<DAdlCreate>(lib, "ADL_Main_Control_Create"); var num = Fn<DAdlCount>(lib, "ADL_Adapter_NumberOfAdapters_Get"); var active = Fn<DAdlActive>(lib, "ADL_Adapter_Active_Get");
                 adlFanGet = Fn<DAdlFan>(lib, "ADL_Overdrive5_FanSpeed_Get");
@@ -11951,6 +11966,15 @@ namespace MouseSettingsApp
         // Folder the app was started from (passed in by the launcher script).
         public static string AppDir = Application.StartupPath;
 
+        // A Windows program by its full path, so a file with the same name somewhere else is never started instead.
+        public static string Sys(string exe) { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), exe); }
+        // A script for PowerShell's -EncodedCommand. PowerShell looks for commands in Documents\WindowsPowerShell\Modules first,
+        // where any program can put files, so a script run as admin could be fed a fake command: only Windows' own are used.
+        public static string PsCode(string script) { return Convert.ToBase64String(Encoding.Unicode.GetBytes("$env:PSModulePath = \"$PSHOME\\Modules\"\r\n" + script)); }
+        // Text inside a PowerShell '...' string. PowerShell also ends it at a curly quote, so those are doubled too:
+        // a file name with one could otherwise run as a command.
+        public static string PsText(string s) { return Regex.Replace(s ?? "", "['\u2018\u2019\u201A\u201B]", "$0$0"); }
+
         public static string PowerShellExe
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"); }
@@ -12150,7 +12174,7 @@ namespace MouseSettingsApp
         // gear already counted from this PC (so each is counted once), and this PC's username with the keys to change it
         public static string UserName { get { return Opt("username"); } set { SetOpt("username", value); } }
         // Maker only: list names of the members who get preview builds first (comma separated).
-        public static bool TestCopy { get { return Opt("testcopy") == "1"; } }
+        public static bool TestCopy { get { return !AdminMode && Opt("testcopy") == "1"; } }   // never for the admin copy: any program can change the settings file
         public static string Testers { get { return Opt("testers"); } set { SetOpt("testers", value); } }
         public static string ComHidden { get { return Opt("comhidden"); } set { SetOpt("comhidden", value); } }   // people hidden in Community on this PC (reported)
         public static string DiscordId { get { return Opt("discordid"); } set { SetOpt("discordid", value); } }
@@ -12170,9 +12194,13 @@ namespace MouseSettingsApp
         public static string UserGearSent { get { return Opt("usergearsent"); } set { SetOpt("usergearsent", value); } }
         // One text file with every Axiontune setting, to keep or to move to another PC.
         const string BackupHeader = "Axiontune settings backup";
-        static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "pendingname=", "setkeys=", "setsent=",
+        static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testcopy=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "pendingname=", "setkeys=", "setsent=",
             "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=" };
         static readonly string[] NotBackedUp = { "errors.txt", "network_test.txt", "network_test_stop.txt" };
+
+        // The only files a backup can put back. A backup can come from someone else, so it gets no say in anything but settings.
+        static readonly string[] Restorable = { "options.txt", "drift.txt", "optimize_backup.txt", "appconf_backup.txt", "network_backup.txt", "network_skip.txt",
+            "monitor_caps.txt", "monitor_tested.txt", "monitor_names.txt", "monitor_maxhz.txt" };
 
         public static string MakeBackup()
         {
@@ -12193,7 +12221,7 @@ namespace MouseSettingsApp
         // Returns how many settings files were restored.
         public static int RestoreBackup(string text)
         {
-            var lines = text.Replace("\r\n", "\n").TrimStart((char)0xFEFF).Split('\n');
+            var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').TrimStart((char)0xFEFF).Split('\n');   // a lone \r is a new line too when the file is read back
             if (lines.Length == 0 || lines[0].Trim() != BackupHeader) throw new InvalidDataException("This file isn't an Axiontune settings backup.");
             var files = new Dictionary<string, List<string>>();
             List<string> cur = null;
@@ -12202,7 +12230,7 @@ namespace MouseSettingsApp
                 if (l.StartsWith("=== "))
                 {
                     string n = Path.GetFileName(l.Substring(4).Trim());
-                    cur = n.Length > 4 && n.EndsWith(".txt", StringComparison.OrdinalIgnoreCase) ? new List<string>() : null;
+                    cur = Restorable.Contains(n.ToLowerInvariant()) ? new List<string>() : null;
                     if (cur != null) files[n] = cur;
                 }
                 else if (cur != null) cur.Add(l);
@@ -12250,12 +12278,6 @@ namespace MouseSettingsApp
         // PlayStation controller choices (0 = not set; otherwise value + 1, or RGB + 0x1000000 for the light).
         public static int LastPage { get { return GetInt("lastpage"); } set { SetInt("lastpage", value); } }
         public static bool AutoUpdate { get { return GetInt("noautoupdate") == 0; } }
-        // Started as admin, Axiontune doesn't take where its updates come from out of the settings file (any program can
-        // change that file): only the normal update place, or the test folder written down when "start as admin" was set up.
-        public static string UpdateUrl
-        {
-            get { if (AdminMode || AdminStart.IsAdmin) return null; try { string v; return ReadOptions().TryGetValue("updateurl", out v) ? v.Trim() : null; } catch { return null; } }
-        }
         static string AdminPublishFile { get { return Path.Combine(AdminDir, "publishdir.txt"); } }
         // Folder with Publish-Axiontune.ps1 (only on the owner's PC): shows the Publish button.
         public static string PublishDir
@@ -12795,7 +12817,7 @@ namespace MouseSettingsApp
         public static void DeleteFolderLater() { DeleteFolderLater(Store.InstallDir); }
         public static void DeleteFolderLater(string dir)
         {
-            var psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 4 > nul & rmdir /s /q \"" + dir + "\"");
+            var psi = new ProcessStartInfo(Store.Sys("cmd.exe"), "/c ping 127.0.0.1 -n 4 > nul & rmdir /s /q \"" + dir + "\"");
             psi.CreateNoWindow = true;
             psi.UseShellExecute = false;
             Process.Start(psi);
@@ -21577,7 +21599,7 @@ namespace MouseSettingsApp
                 Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 424), Size = new Size(650, 22)
             });
             var joy = Ui.MakeButton("Windows controller settings...", new Rectangle(0, 462, 290, 42), false);
-            joy.Click += delegate { try { Process.Start("joy.cpl"); } catch { } };
+            joy.Click += delegate { try { Process.Start(Store.Sys("joy.cpl")); } catch { } };
             p.Controls.Add(joy);
             driftBtn = Ui.MakeButton("Check stick drift", new Rectangle(302, 462, 200, 42), true);
             var clearRange = Ui.MakeButton("Reset range", new Rectangle(514, 462, 128, 42), false);
@@ -26141,7 +26163,7 @@ namespace MouseSettingsApp
                 try
                 {
                     if (MessageBox.Show(this, "Your PC will restart now and open its BIOS / UEFI settings. Save your work first. Continue?", "Restart into BIOS", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                    var psi = new ProcessStartInfo("shutdown.exe", "/r /fw /t 3") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
+                    var psi = new ProcessStartInfo(Store.Sys("shutdown.exe"), "/r /fw /t 3") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
                     Process.Start(psi);
                 }
                 catch { SetStatus("Couldn't restart into the BIOS. Restart and press the BIOS key (often Del or F2)."); }
@@ -31194,9 +31216,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.112";
+        public const string Version = "2.0.113";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Community has a Report button and rules. Optimize my PC no longer turns on Windows installing apps by itself.";
+        public const string WhatsNew = "Safer: Axiontune now blocks more ways other programs or bad files could misuse its admin rights.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -31212,7 +31234,7 @@ namespace MouseSettingsApp
             return System.Version.TryParse(a, out va) && System.Version.TryParse(b, out vb) && va > vb;
         }
 #else
-        // Where updates come from; options.txt "updateurl" overrides it.
+        // Where updates come from. Fixed here: a settings file can't point Axiontune at another place.
         public const string DefaultFeed = "https://raw.githubusercontent.com/zythe27/Axiontune/main/";
         // The app's files in the update place and the maker's folder: the Axiontune names (every copy before 1.8.81 looks
         // for those), or the Axiontune names once that place has them. This copy saves them under its own folder's names.
@@ -31234,10 +31256,7 @@ namespace MouseSettingsApp
         {
             get
             {
-                string u = Store.UpdateUrl;
-                if (string.IsNullOrEmpty(u)) u = DefaultFeed;
-                if (string.IsNullOrEmpty(u)) return null;
-                return u.EndsWith("/") ? u : u + "/";
+                return DefaultFeed;
             }
         }
 
@@ -31901,7 +31920,7 @@ namespace MouseSettingsApp
                 {
                     Process.Start(new ProcessStartInfo(Store.LaunchExe, Store.LaunchArgs(Store.InstalledLauncher, hiddenStart ? "tray" : null))
                     { WindowStyle = ProcessWindowStyle.Hidden, UseShellExecute = true });
-                    var psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 6 > nul & rmdir /s /q \"" + Store.OldInstallDir + "\"");
+                    var psi = new ProcessStartInfo(Store.Sys("cmd.exe"), "/c ping 127.0.0.1 -n 6 > nul & rmdir /s /q \"" + Store.OldInstallDir + "\"");
                     psi.CreateNoWindow = true; psi.UseShellExecute = false;
                     Process.Start(psi);
                     return;
@@ -31919,7 +31938,7 @@ namespace MouseSettingsApp
                         if (!AdminStart.RunTask(hiddenStart && AdminStart.LogonEnabled() ? AdminStart.TaskName : AdminStart.OpenTaskName)) throw new InvalidOperationException();
                     }
                     else Process.Start(new ProcessStartInfo(Store.LaunchExe, Store.LaunchArgs(next, hiddenStart ? "tray" : null)) { WindowStyle = ProcessWindowStyle.Hidden, UseShellExecute = true });
-                    var psi = new ProcessStartInfo("cmd.exe", "/c ping 127.0.0.1 -n 8 > nul & rmdir /s /q \"" + movedFrom + "\"");
+                    var psi = new ProcessStartInfo(Store.Sys("cmd.exe"), "/c ping 127.0.0.1 -n 8 > nul & rmdir /s /q \"" + movedFrom + "\"");
                     psi.CreateNoWindow = true; psi.UseShellExecute = false;
                     Process.Start(psi);
                     return;

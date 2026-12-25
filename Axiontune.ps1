@@ -1,6 +1,8 @@
 # Starts the Axiontune app. The app itself is in the .cs file next to this one with the same name (Axiontune.cs; GearDeck.cs in older copies).
 # It is built into an .exe of the same name in this folder (again only when the code changes), so Windows and Task Manager show
 # Axiontune with its own name and icon. If the .exe can't be built or started, Axiontune runs inside this PowerShell.
+# Only Windows' own PowerShell commands: any program can put look-alikes in Documents\WindowsPowerShell\Modules.
+$env:PSModulePath = "$PSHOME\Modules"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Started as admin from Program Files: build in a temp folder only admins can change (the user's temp folder can be
 # changed by any program, which could swap the code being built).

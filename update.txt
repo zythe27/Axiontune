@@ -1,6 +1,6 @@
-version=2.0.112
-notes=Community has a Report button and rules. Optimize my PC no longer turns on Windows installing apps by itself.
-Axiontune.cs=aae632e19e9ddfeccfb49b6162bc1fc350a69ee3229d0f3f6edc5161a47bab79
-Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
+version=2.0.113
+notes=Safer: Axiontune now blocks more ways other programs or bad files could misuse its admin rights.
+Axiontune.cs=287f363fda2fe762dcd9a247f10ba3162750abf369033d20f7d648b8290a6ad1
+Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=34cbf03607080c10d739b1c9a215e4579855767b3f9ed2f1eef4d183e3af2c9a
+Axiontune.cs.gz=03bd1bc717e17b127846a8e852ce402b6ee701d76d5f24ebb28f27997fdd5aa3
