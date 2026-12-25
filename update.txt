@@ -1,6 +1,6 @@
-version=2.0.117
-notes=Layout fixes: the tab row no longer covers the top of GPU and Game settings, and controller text stays readable while it loads.
-Axiontune.cs=45299dba2a60206a04cb80631e70c48345fc43f282fd07f051765e7ad057ada2
+version=2.0.118
+notes=Store version: no more "Windows refused some of the changes" message when a change that needs admin did work.
+Axiontune.cs=b960efcc85faaae5a54cce1e9dd57e4535eb7c7119470f99c81d2de3d9483037
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=4552fc9a6cc139217fc751b9635a3a6f18a8632c5de25b6bd3e3efd157cc099f
+Axiontune.cs.gz=a1d466ade6017221fe69ed10455184d503ba51fc9eff2c240f82bf931d819aeb

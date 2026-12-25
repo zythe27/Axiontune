@@ -3414,6 +3414,21 @@ namespace MouseSettingsApp
         }
 
 #if STORE
+        // Did every change really happen? Asks Windows itself, in case only the admin copy's closing went wrong.
+        static bool Landed(List<string> lines)
+        {
+            try
+            {
+                foreach (var f in lines.Select(l => l.Split('\t')).Where(f => f.Length == 3))
+                {
+                    var it = Items.First(x => x.Key == f[1]);
+                    if (f[0] == "s" ? it.Get() != (f[2] == "1") : it.Raw() != f[2]) return false;
+                }
+                return true;
+            }
+            catch { return false; }
+        }
+
         // One Windows admin prompt, then a second Axiontune (no window) makes just these changes and closes.
         static void AsAdmin(List<string> lines)
         {
@@ -3423,7 +3438,7 @@ namespace MouseSettingsApp
                 using (var p = NetTuner.StartAdminSelf("--admin-opt=" + job))
                 {
                     if (p == null || !p.WaitForExit(180000)) throw new InvalidOperationException("Windows took too long. Check again in a minute.");
-                    if (p.ExitCode != 0) throw new InvalidOperationException("Windows refused some of the changes.");
+                    if (p.ExitCode != 0 && !Landed(lines)) throw new InvalidOperationException("Windows refused some of the changes.");
                 }
             }
             catch (System.ComponentModel.Win32Exception ex)
@@ -31275,9 +31290,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.117";
+        public const string Version = "2.0.118";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Layout fixes: the tab row no longer covers the top of GPU and Game settings, and controller text stays readable while it loads.";
+        public const string WhatsNew = "Store version: no more \"Windows refused some of the changes\" when a change that needs admin did work.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -31930,6 +31945,16 @@ namespace MouseSettingsApp
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetDllDirectory(string path);
 
+        // Ends an admin job with its result right away. A normal exit can crash inside Windows' own apphelp.dll (seen with the
+        // Store version), and Axiontune then thinks a job that worked has failed.
+        [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint exitCode);
+        [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+        static void EndNow(int code)
+        {
+            TerminateProcess(GetCurrentProcess(), (uint)code);
+            Environment.Exit(code);
+        }
+
         [STAThread]
         public static void Main(string[] args)
         {
@@ -31938,14 +31963,14 @@ namespace MouseSettingsApp
             // Started by Axiontune with Windows' admin OK to change network adapter settings: do only that, with no window.
             foreach (var a in args)
             {
-                if (a.StartsWith("--admin-net=", StringComparison.Ordinal)) { Environment.Exit(NetTuner.RunAdminJob(a.Substring(12))); return; }
-                if (a.StartsWith("--admin-nettest=", StringComparison.Ordinal)) { Environment.Exit(NetTuner.RunAdminTest(a.Substring(16))); return; }
+                if (a.StartsWith("--admin-net=", StringComparison.Ordinal)) { EndNow(NetTuner.RunAdminJob(a.Substring(12))); return; }
+                if (a.StartsWith("--admin-nettest=", StringComparison.Ordinal)) { EndNow(NetTuner.RunAdminTest(a.Substring(16))); return; }
 #if STORE
-                if (a.StartsWith("--admin-opt=", StringComparison.Ordinal)) { Environment.Exit(WinOpt.RunAdminJob(a.Substring(12))); return; }
-                if (a.StartsWith("--admin-dns=", StringComparison.Ordinal)) { Environment.Exit(DnsTune.RunAdminJob(a.Substring(12))); return; }
-                if (a.StartsWith("--admin-qos=", StringComparison.Ordinal)) { Environment.Exit(GameNet.RunAdminJob(a.Substring(12))); return; }
+                if (a.StartsWith("--admin-opt=", StringComparison.Ordinal)) { EndNow(WinOpt.RunAdminJob(a.Substring(12))); return; }
+                if (a.StartsWith("--admin-dns=", StringComparison.Ordinal)) { EndNow(DnsTune.RunAdminJob(a.Substring(12))); return; }
+                if (a.StartsWith("--admin-qos=", StringComparison.Ordinal)) { EndNow(GameNet.RunAdminJob(a.Substring(12))); return; }
 #else
-                if (a.StartsWith("--admin-setup=", StringComparison.Ordinal)) { Environment.Exit(AdminStart.RunSetup(a.Substring(14))); return; }
+                if (a.StartsWith("--admin-setup=", StringComparison.Ordinal)) { EndNow(AdminStart.RunSetup(a.Substring(14))); return; }
 #endif
             }
 #if !STORE
