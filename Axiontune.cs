@@ -20534,6 +20534,7 @@ namespace MouseSettingsApp
         System.Windows.Forms.Timer monRevertTimer;
         Displays.Snapshot monRevert;
         string monRevertWhat;
+        Action monRevertUndo;   // puts back a setting saved along with the change when the change is not kept
         int monRevertLeft;
         static readonly string[] OriNames = { "Landscape", "Portrait", "Upside down", "Portrait flipped" };
 
@@ -20871,7 +20872,10 @@ namespace MouseSettingsApp
                 monResCombo.Enabled = !busy;
 
                 // Refresh rate: the fastest six at this resolution
-                var rates = m.Rates.OrderByDescending(r => r).Take(monHzBtns.Length).OrderBy(r => r).ToList();
+                var rates = m.Rates.OrderByDescending(r => r).Take(monHzBtns.Length).ToList();
+                // the rate in use always has its button, even when it is not one of the fastest six
+                if (m.Hz > 0 && !rates.Contains(m.Hz)) { if (rates.Count >= monHzBtns.Length) rates.RemoveAt(rates.Count - 1); rates.Add(m.Hz); }
+                rates = rates.OrderBy(r => r).ToList();
                 for (int i = 0; i < monHzBtns.Length; i++)
                 {
                     var b = monHzBtns[i];
@@ -20890,6 +20894,21 @@ namespace MouseSettingsApp
                     : seenHz > m.MaxHz + 1 ? "Did " + seenHz + " Hz before: turn on overclock in the monitor's menu"
                     : cableLimits ? "Monitor does " + m.VrrMax + " Hz, this " + (m.Cable == 5 ? "HDMI " : "") + "cable gives " + m.MaxHz + (m.Cable == 5 ? ": try DisplayPort" : ": try another cable or port")
                     : "";
+                // Nothing wrong: say so in green. A smaller size the user chose on purpose is not a problem either.
+                bool smaller = monResVals.Count > 0 && (long)m.NativeW * m.NativeH < (long)monResVals[0].Width * monResVals[0].Height;
+                bool onPurpose = false;
+                try { onPurpose = Store.MonKeepGet(m.Monitor ?? m.Device) != null; } catch { }
+                if (monWarn.Text.Length == 0 && smaller && !onPurpose) monWarn.Text = "Sharper size: " + monResVals[0].Width + " × " + monResVals[0].Height;
+                bool allGood = monWarn.Text.Length == 0 && m.Hz > 0;
+                if (allGood) monWarn.Text = "Everything at its best";
+                monWarn.ForeColor = allGood ? Ui.Green : MonWarnColor;
+                // Measured, not guessed: a note wider than its label gets cut to the part before the colon (the full text stays in the tip)
+                Ui.Tip().SetToolTip(monWarn, monWarn.Text);
+                if (monWarn.Text.Length > 0 && TextRenderer.MeasureText(monWarn.Text, monWarn.Font).Width > monWarn.Width - 6)
+                {
+                    int c = monWarn.Text.IndexOf(':');
+                    if (c > 0) monWarn.Text = monWarn.Text.Substring(0, c);
+                }
 
                 for (int i = 0; i < 4; i++) { monOriBtns[i].Enabled = !busy; StyleSel(monOriBtns[i], m.Orientation == i); }
 
@@ -20951,15 +20970,17 @@ namespace MouseSettingsApp
         }
 
         // ---- changes that could leave a black screen: try, then wait 15 seconds for Confirm
-        void TryDisplayChange(string what, Func<int> change)
+        void TryDisplayChange(string what, Func<int> change) { TryDisplayChange(what, change, null); }
+        void TryDisplayChange(string what, Func<int> change, Action undo)
         {
             if (monRevert != null) return;
             var snap = Displays.Save();
             int r;
             try { r = change(); } catch { r = -1; }
-            if (r != 0) { try { Displays.Restore(snap); } catch { } SetStatus("Windows didn't accept that (" + what + "). Nothing was changed."); ShowMonitorInfo(); return; }
+            if (r != 0) { try { Displays.Restore(snap); } catch { } if (undo != null) try { undo(); } catch { } SetStatus("Windows didn't accept that (" + what + "). Nothing was changed."); ShowMonitorInfo(); return; }
             monRevert = snap;
             monRevertWhat = what;
+            monRevertUndo = undo;
             monRevertLeft = 15;
             if (monRevertTimer == null)
             {
@@ -20970,6 +20991,7 @@ namespace MouseSettingsApp
             {
                 monRevertTimer.Stop();
                 monRevert = null;
+                monRevertUndo = null;
                 SetStatus("Kept: " + monRevertWhat + ".");
                 ShowMonitorInfo();
             });
@@ -21000,6 +21022,7 @@ namespace MouseSettingsApp
             CloseConfirmBox();
             int r = -1;
             try { r = Displays.Restore(snap); } catch { }
+            if (monRevertUndo != null) { try { monRevertUndo(); } catch { } monRevertUndo = null; }
             SetStatus(r == 0 ? "Put your displays back the way they were." : "Couldn't put everything back. Check Windows display settings.");
             if (!IsDisposed) ShowMonitorInfo();
         }
@@ -21062,13 +21085,17 @@ namespace MouseSettingsApp
             var rates = m.Modes.Where(x => x[0] == s.Width && x[1] == s.Height).Select(x => x[2]).ToList();
             int hz = rates.Contains(m.Hz) ? m.Hz : rates.Count > 0 ? rates.Max() : m.Hz;
             string dev = m.Device;
+            string keepKey = m.Monitor ?? m.Device, oldKeep = null;
             try
             {
+                oldKeep = Store.MonKeepGet(keepKey);
                 var top = m.Resolutions.Count > 0 ? m.Resolutions[0] : s;
-                Store.MonKeepSet(m.Monitor ?? m.Device, (s.Width == top.Width && s.Height == top.Height) ? null : s.Width + "x" + s.Height);
+                Store.MonKeepSet(keepKey, (s.Width == top.Width && s.Height == top.Height) ? null : s.Width + "x" + s.Height);
             }
             catch { }
-            TryDisplayChange(s.Width + " × " + s.Height + " at " + hz + " Hz", () => Displays.SetMode(dev, s.Width, s.Height, hz));
+            // a size that isn't kept (declined, or Windows said no) must not stay as the size Auto holds
+            TryDisplayChange(s.Width + " × " + s.Height + " at " + hz + " Hz", () => Displays.SetMode(dev, s.Width, s.Height, hz),
+                () => Store.MonKeepSet(keepKey, oldKeep));
         }
 
         ToggleSwitch monAuto;
@@ -31765,7 +31792,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.110";
+        public const string Version = "2.0.111";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "New Optimization switch: stop Windows sending crash reports after a game or app crashes.";
 #if STORE

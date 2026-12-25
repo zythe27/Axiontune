@@ -1,6 +1,6 @@
-version=2.0.110
-notes=New Optimization switch: stop Windows sending crash reports after a game or app crashes.
-Axiontune.cs=833b033de66dbc7e6b0b1f89e822ff2ecd1f2a5ecc6ab0e99bf8a008b4f8b947
+version=2.0.111
+notes=Monitor tab: a smaller size you decline no longer sticks, your current refresh rate always has a button, and the Display card says if everything is at its best.
+Axiontune.cs=28d75e20005103b6f0ceffabc1d89f63618308f2600e91bfbcbc7ef909f9c046
 Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=7f405f2426a0285d3072f8bef7e5443ca4eb79b76a8057e9dfea3275fd403802
+Axiontune.cs.gz=05801b71a356f9ec52289210e04d6bdfdb764821d407855087538c7e20e14120
