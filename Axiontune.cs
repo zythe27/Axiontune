@@ -2793,7 +2793,8 @@ namespace MouseSettingsApp
         }
         // The undo file is in the user's own folder, so any program could change it: only these names are ever put back.
         static readonly string[] LmNames = { "HwSchMode", "Win32PrioritySeparation", "SystemResponsiveness", "GPU Priority", "Priority", "Scheduling Category", "SFIO Priority",
-            "NetworkThrottlingIndex", "TcpAckFrequency", "TCPNoDelay", "GlobalTimerResolutionRequests", "PowerThrottlingOff", "DODownloadMode", "HiberbootEnabled", "NoAutoRebootWithLoggedOnUsers" };
+            "NetworkThrottlingIndex", "TcpAckFrequency", "TCPNoDelay", "GlobalTimerResolutionRequests", "PowerThrottlingOff", "DODownloadMode", "HiberbootEnabled", "NoAutoRebootWithLoggedOnUsers",
+            "PublishUserActivities", "UploadUserActivities" };
         static void LmRestore(string path, string raw)
         {
             foreach (var part in raw.Split(';'))
@@ -2809,7 +2810,7 @@ namespace MouseSettingsApp
         // Nagle's delay is turned off per network connection: TcpAckFrequency and TCPNoDelay set to 1 on every interface.
         const string PowerThrottleKey = @"SYSTEM\CurrentControlSet\Control\Power\PowerThrottling", DoKey = @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization";
 #if !STORE
-        const string WuAuKey = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+        const string WuAuKey = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU", ActivityKey = @"SOFTWARE\Policies\Microsoft\Windows\System";
 #endif
         const string PowerSessionKey = @"SYSTEM\CurrentControlSet\Control\Session Manager\Power";
         const string KernelKey = @"SYSTEM\CurrentControlSet\Control\Session Manager\kernel", TcpIf = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
@@ -3321,6 +3322,15 @@ namespace MouseSettingsApp
                 Restore = r => DwordRestore(Content, "SubscribedContent-310093Enabled", r)
             },
 #if !STORE   // no switch of its own in Windows Settings: not in the Store version
+            new Item
+            {
+                Key = "activityhist", Name = "Windows keeping an activity history", Best = false, Admin = true,
+                Desc = "Windows logs the apps and games you open and syncs the list. Off stops both.",
+                Get = () => (LmInt(ActivityKey, "PublishUserActivities") ?? 1) != 0 || (LmInt(ActivityKey, "UploadUserActivities") ?? 1) != 0,
+                Set = on => { SetLm(ActivityKey, "PublishUserActivities", on ? null : (object)0); SetLm(ActivityKey, "UploadUserActivities", on ? null : (object)0); },
+                Raw = () => LmRaw(ActivityKey, "PublishUserActivities", "UploadUserActivities"),
+                Restore = r => LmRestore(ActivityKey, r)
+            },
             new Item
             {
                 Key = "errreports", Name = "Error reports sent to Microsoft", Best = false,
@@ -27184,7 +27194,7 @@ namespace MouseSettingsApp
             }
             if (hiddenHere > 0)
             {
-                var show = Ui.MakeButton("Show hidden people (" + hiddenHere + ")", new Rectangle(0, y + 6, 300, 34), false);
+                var show = Ui.MakeButton("Show people you reported (" + hiddenHere + ")", new Rectangle(0, y + 6, 300, 34), false);
                 show.Click += delegate { try { Store.ComHidden = ""; } catch { } LoadCommunity(true); };
                 comBody.Controls.Add(show);
                 y += 46;
@@ -27220,15 +27230,6 @@ namespace MouseSettingsApp
 
         void OpenPage(string url) { try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { SetStatus("Couldn't open your browser. The page is " + url); } }
 
-        // Hides a member on this PC only (nothing is sent anywhere). "Show hidden people" on the list brings everyone back.
-        void HideCommunityUser(Community.User u)
-        {
-            try { Store.ComHidden = string.Join(",", Store.ComHidden.Split(',').Where(x => x.Length > 0).Concat(new[] { u.Name.ToLowerInvariant() }).Distinct().ToArray()); } catch { }
-            comUser = null;
-            FillCommunity(comNames);
-            SetStatus(u.Name + " is hidden on this PC. Use \"Show hidden people\" at the bottom of the list to bring everyone back.");
-        }
-
         // Hides a member here right away and opens the report page, where the user can say what is wrong.
         void ReportCommunityUser(Community.User u)
         {
@@ -27253,9 +27254,6 @@ namespace MouseSettingsApp
                 var report = Ui.MakeButton("Report", new Rectangle(120, 0, 110, 34), false);
                 report.Click += delegate { ReportCommunityUser(u); };
                 comBody.Controls.Add(report);
-                var hideBtn = Ui.MakeButton("Hide", new Rectangle(240, 0, 110, 34), false);
-                hideBtn.Click += delegate { HideCommunityUser(u); };
-                comBody.Controls.Add(hideBtn);
             }
             string tn = u.Name.ToLowerInvariant();
             var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
@@ -31255,9 +31253,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.114";
+        public const string Version = "2.0.115";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Community: stricter name check (spaced or number-swapped bad words, unreadable names) and a Hide button on profiles.";
+        public const string WhatsNew = "Safer: Axiontune now blocks more ways other programs or bad files could misuse its admin rights.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }

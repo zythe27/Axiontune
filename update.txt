@@ -1,6 +1,6 @@
-version=2.0.114
-notes=Community: stricter name check (spaced or number-swapped bad words, unreadable names) and a Hide button on profiles.
-Axiontune.cs=120c6426f95439f5c4c8ebcf2a8f20b0f842973b089ccc0e6c69eefadd179be1
+version=2.0.115
+notes=Optimization: new switch to stop Windows keeping an activity history of the apps and games you open.
+Axiontune.cs=1063d8d2b44e63a07fb36bbf28f31e84a015e7b321548b013b269545087ef570
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=2c6c5034e1e65026d6123876dc47bca9115e874f7a2208ec6d996f67980ec6c3
+Axiontune.cs.gz=e85b3460e06d7873049f4ffbca977623f0e5794890bf624001bc97a56ad6ffaa
