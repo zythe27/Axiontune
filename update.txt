@@ -1,6 +1,6 @@
-version=2.0.109
-notes=Community profiles no longer lose the keyboard or monitor when the list service is busy.
-Axiontune.cs=ee44add004c37d35dc1d1ed86d2ee755927b7d349091c70a63b11440ab00c3ce
+version=2.0.110
+notes=New Optimization switch: stop Windows sending crash reports after a game or app crashes.
+Axiontune.cs=833b033de66dbc7e6b0b1f89e822ff2ecd1f2a5ecc6ab0e99bf8a008b4f8b947
 Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=a1ba6b7e7ad6bef6ce422aa9a5a5a7ae43fb4388293347b6eb3390afed1ac60f
+Axiontune.cs.gz=7f405f2426a0285d3072f8bef7e5443ca4eb79b76a8057e9dfea3275fd403802

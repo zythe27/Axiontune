@@ -2945,6 +2945,7 @@ namespace MouseSettingsApp
         const string AdInfo = @"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
         const string Content = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
         const string Privacy = @"Software\Microsoft\Windows\CurrentVersion\Privacy";
+        const string WerKey = @"Software\Microsoft\Windows\Windows Error Reporting";
         const string SearchPol = @"Software\Policies\Microsoft\Windows\Explorer";
 
         static bool Animations() { int v = 0; Native.SpiGetInt(0x1042, 0, ref v, 0); return v != 0; }   // SPI_GETCLIENTAREAANIMATION
@@ -3308,6 +3309,15 @@ namespace MouseSettingsApp
                 Set = on => SetDword(Content, "SubscribedContent-310093Enabled", on ? 1 : 0),
                 Raw = () => DwordRaw(Content, "SubscribedContent-310093Enabled"),
                 Restore = r => DwordRestore(Content, "SubscribedContent-310093Enabled", r)
+            },
+            new Item
+            {
+                Key = "errreports", Name = "Error reports sent to Microsoft", Best = false,
+                Desc = "After a game or app crashes, Windows packs up a report and sends it. Off skips that, so crashes clear faster.",
+                Get = () => (GetDword(WerKey, "Disabled") ?? 0) == 0,
+                Set = on => SetDword(WerKey, "Disabled", on ? 0 : 1),
+                Raw = () => DwordRaw(WerKey, "Disabled"),
+                Restore = r => DwordRestore(WerKey, "Disabled", r)
             },
             new Item
             {
@@ -31755,9 +31765,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.109";
+        public const string Version = "2.0.110";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Community profiles no longer lose the keyboard or monitor when the list service is busy.";
+        public const string WhatsNew = "New Optimization switch: stop Windows sending crash reports after a game or app crashes.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
