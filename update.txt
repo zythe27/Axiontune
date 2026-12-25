@@ -1,6 +1,6 @@
-version=2.0.119
-notes=Scrolling lists (Optimization and the others) move a steady, shorter step with each turn of the mouse wheel.
-Axiontune.cs=d48d6c117dd81c4b614cccce23026277489f52f996106fc1783090e1bb3db7e9
+version=2.0.120
+notes=New Optimization switch: Reopening apps after sign-in (off gives a cleaner, faster start).
+Axiontune.cs=71af963a2c04cd0a0aff2736a5cea65716efc60a652a1e9d35f3ae32ffe6218b
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=ab7c061300d985873f37566045afc853859f2f3501b09ee4aaa3e00d4f05ee6f
+Axiontune.cs.gz=e75db0670edb2bfe1ab7cb550406f94e9fc1b166e7dbb07ad266c7be86e7a96a

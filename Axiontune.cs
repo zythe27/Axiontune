@@ -2720,7 +2720,8 @@ namespace MouseSettingsApp
                      Dx = @"Software\Microsoft\DirectX\UserGpuPreferences", DxName = "DirectXUserGlobalSettings",
                      Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
                      Push = @"Software\Microsoft\Windows\CurrentVersion\PushNotifications", BgApps = @"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
-                     Serialize = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize";
+                     Serialize = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
+                     WinlogonKey = @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
         const string HighPlan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", BalancedPlan = "381b4222-f694-41f0-9685-ff5bb260df2e";
         static string BackupFile { get { return Path.Combine(Store.DataDir, "optimize_backup.txt"); } }
 
@@ -3341,6 +3342,15 @@ namespace MouseSettingsApp
                 Restore = r => DwordRestore(WerKey, "Disabled", r)
             },
 #endif
+            new Item
+            {
+                Key = "restartapps", Name = "Reopening apps after sign-in", Best = false,
+                Desc = "Windows remembers open apps and starts them again next time you sign in. Off gives a clean, faster start.",
+                Get = () => (GetDword(WinlogonKey, "RestartApps") ?? 0) != 0,
+                Set = on => SetDword(WinlogonKey, "RestartApps", on ? 1 : 0),
+                Raw = () => DwordRaw(WinlogonKey, "RestartApps"),
+                Restore = r => DwordRestore(WinlogonKey, "RestartApps", r)
+            },
             new Item
             {
                 Key = "bgapps", Name = "Apps running in the background", Best = false,
@@ -31329,7 +31339,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.119";
+        public const string Version = "2.0.120";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Scrolling lists (Optimization and the others) move a steady, shorter step with each turn of the mouse wheel.";
 #if STORE
