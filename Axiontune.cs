@@ -24002,7 +24002,7 @@ namespace MouseSettingsApp
         {
             AddTitle(p, "Your PC");
             string[] names = { "Processor", "Processor temp", "Graphics card", "Graphics temp", "Graphics fan", "Graphics memory", "Memory", "System drive" };
-            var live = new CardPanel { Bounds = new Rectangle(0, 44, 642, 322), Title = "Live" };
+            var live = new CardPanel { Bounds = new Rectangle(0, 60, 642, 322), Title = "Live" };
             ypLive = live;
             p.Controls.Add(live);
             for (int i = 0; i < YpRows; i++)
@@ -24040,12 +24040,12 @@ namespace MouseSettingsApp
             for (int i = 0; i < 5; i++)
             {
                 int bit = i;
-                ypShowBtns[i] = Ui.MakeButton(partNames[i], new Rectangle(130 + i * 78, 4, 76, 30), false);
+                ypShowBtns[i] = Ui.MakeButton(partNames[i], new Rectangle(130 + i * 78, 20, 76, 30), false);
                 ypShowBtns[i].Font = Ui.Small;
                 ypShowBtns[i].Click += delegate { try { Store.YpHide = Store.YpHide ^ (1 << bit); } catch { } ApplyYpLayout(); };
                 p.Controls.Add(ypShowBtns[i]);
             }
-            ypSpeedBtn = Ui.MakeButton("", new Rectangle(530, 4, 110, 30), false);
+            ypSpeedBtn = Ui.MakeButton("", new Rectangle(530, 20, 110, 30), false);
             ypSpeedBtn.Font = Ui.Small;
             ypSpeedBtn.Click += delegate { try { Store.YpSpeed = (Store.YpSpeed + 1) % 3; } catch { } ApplyYpLayout(); };
             p.Controls.Add(ypSpeedBtn);
@@ -24095,16 +24095,16 @@ namespace MouseSettingsApp
             ypCopyBtn.Visible = anyRows;
             ypLive.Visible = anyRows;
             int liveH = y + 12;
-            Place(ypLive, new Rectangle(0, 44, 642, liveH));
+            Place(ypLive, new Rectangle(0, 60, 642, liveH));
             bool showDrv = (hide & 16) == 0;
             ypDrv.Visible = showDrv;
             Place(ypDriverLines, new Rectangle(12, 78, 618, ypRowsH + 4));
-            Place(ypDrv, new Rectangle(0, anyRows ? 44 + liveH + 12 : 44, 642, 78 + ypRowsH + 4 + 14));
-            int biosTop = (showDrv ? (anyRows ? 44 + liveH + 12 : 44) + 78 + ypRowsH + 4 + 14 : (anyRows ? 44 + liveH : 44)) + 12;
+            Place(ypDrv, new Rectangle(0, anyRows ? 60 + liveH + 12 : 60, 642, 78 + ypRowsH + 4 + 14));
+            int biosTop = (showDrv ? (anyRows ? 60 + liveH + 12 : 60) + 78 + ypRowsH + 4 + 14 : (anyRows ? 60 + liveH : 60)) + 12;
             if (ypBios != null) Place(ypBios, new Rectangle(0, biosTop, 642, 160));
             int memTop = biosTop + 160 + 12;
-            if (ypMem != null) Place(ypMem, new Rectangle(0, memTop, 642, 196));
-            if (ypReady != null) Place(ypReady, new Rectangle(0, memTop + 196 + 12, 642, 300));
+            if (ypMem != null) Place(ypMem, new Rectangle(0, memTop, 642, ypMemH));
+            if (ypReady != null) Place(ypReady, new Rectangle(0, memTop + ypMemH + 12, 642, ypReadyH));
             string[] partNames = { "CPU", "GPU", "RAM", "Drives", "Drivers" };
             for (int i = 0; i < 5; i++) { bool on = (hide & (1 << i)) == 0; StyleChoice(ypShowBtns[i], on); ypShowBtns[i].Text = (on ? "✓ " : "") + partNames[i]; }
             ypSpeedBtn.Text = "Refresh: " + new[] { "0.5 s", "1 s", "2.5 s" }[speed];
@@ -26171,10 +26171,14 @@ namespace MouseSettingsApp
                 else v = "Slower than rated. Turn on XMP or EXPO in the BIOS.";
                 if (r.Sticks == 1) v += " Two sticks would also be faster.";
                 memVerdict.Text = v; memVerdict.ForeColor = r.AtMax && !r.Maybe && r.Sticks != 1 ? good : warn;
+                int mh = Math.Max(46, WrapH(memVerdict, 614)); Place(memVerdict, new Rectangle(16, 144, 614, mh)); ypMemH = Math.Max(196, 144 + mh + 14); ApplyYpLayout();
             });
         }
 
         // ---- "Ready for games" card (Your PC): Secure Boot / TPM 2.0 that anti-cheat asks for
+        int ypMemH = 196, ypReadyH = 300;
+        // Height a wrapped label needs at its normal size (text is scaled when drawn, so zoom doesn't matter here).
+        static int WrapH(Label l, int w) { return TextRenderer.MeasureText(l.Text, l.Font, new Size(w, 10000), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 6; }
         CardPanel ypReady; Label[] readyVal = new Label[4]; Label readyGames, readyFix; Button readyBtn;
         bool readyDone, readyBusy;
 
@@ -26235,6 +26239,12 @@ namespace MouseSettingsApp
                 readyFix.Text = fix.Length > 0 ? fix : "All set. Anti-cheat in these games won't complain about Secure Boot or the TPM. Axiontune only reads this and never changes it.";
                 readyFix.ForeColor = fix.Length > 0 ? Ui.Text : Ui.Muted;
                 readyBtn.Visible = !StoreBuild.On && (r.SecureBoot != 1 || r.Tpm != 2);
+                // The lists can run long: size each text to what it says and stack the rest below it, so nothing overlaps.
+                int gh = Math.Max(24, WrapH(readyGames, 614)); Place(readyGames, new Rectangle(16, 146, 614, gh));
+                int ft = 146 + gh + 8, fh = Math.Max(24, WrapH(readyFix, 614)); Place(readyFix, new Rectangle(16, ft, 614, fh));
+                int bt = ft + fh + 8;
+                if (readyBtn.Visible) { Place(readyBtn, new Rectangle(384, bt, 246, 34)); bt += 34 + 4; }
+                ypReadyH = Math.Max(150, bt + 10); ApplyYpLayout();
             });
         }
 
@@ -31265,7 +31275,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.115";
+        public const string Version = "2.0.116";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Optimization: new switch to stop Windows keeping an activity history of the apps and games you open.";
 #if STORE
