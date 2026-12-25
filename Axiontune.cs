@@ -16576,6 +16576,45 @@ namespace MouseSettingsApp
     }
 
     // A slider drawn in the app's own look: a thin track filled with the accent color up to a round thumb.
+    // One turn of the mouse wheel moves every scrolling list the same small amount (about three rows), whatever the Windows
+    // "lines per notch" setting or a free-spinning wheel says, and never past the ends. Lists with their own wheel handling are left alone.
+    class WheelScroll : IMessageFilter
+    {
+        [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
+        const int WM_MOUSEWHEEL = 0x020A;
+        public static void Install() { Application.AddMessageFilter(new WheelScroll()); }
+
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != WM_MOUSEWHEEL) return false;
+            try
+            {
+                int delta = (short)(((long)m.WParam >> 16) & 0xFFFF);
+                if (delta == 0) return false;
+                Control c = Control.FromChildHandle(WindowFromPoint(Control.MousePosition));
+                while (c != null)
+                {
+                    if (c is TextBoxBase || c is ComboBox || c is ListBox || c is ListView || c is UpDownBase || c is FlatSlider || c is GameList) return false;
+                    var sc = c as ScrollableControl;
+                    if (sc != null && sc.AutoScroll && sc.VerticalScroll.Visible)
+                    {
+                        int step = (int)Math.Round(30 * Ui.Zoom);
+                        int px = (int)Math.Round(-delta / 120.0 * step);
+                        if (px == 0) px = delta > 0 ? -1 : 1;
+                        int max = Math.Max(0, sc.VerticalScroll.Maximum - sc.VerticalScroll.LargeChange + 1);
+                        int y = Math.Max(0, Math.Min(max, -sc.AutoScrollPosition.Y + px));
+                        sc.AutoScrollPosition = new Point(-sc.AutoScrollPosition.X, y);
+                        sc.Invalidate(true);
+                        return true;
+                    }
+                    c = c.Parent;
+                }
+            }
+            catch { }
+            return false;
+        }
+    }
+
     class FlatSlider : Control
     {
         int min, max = 10, val;
@@ -31290,9 +31329,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.118";
+        public const string Version = "2.0.119";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Store version: no more \"Windows refused some of the changes\" when a change that needs admin did work.";
+        public const string WhatsNew = "Scrolling lists (Optimization and the others) move a steady, shorter step with each turn of the mouse wheel.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -32099,6 +32138,7 @@ namespace MouseSettingsApp
                 quitter.IsBackground = true;
                 quitter.Start();
 
+                WheelScroll.Install();
                 Application.Run(form);
                 mutex.ReleaseMutex();
 
