@@ -763,7 +763,6 @@ namespace MouseSettingsApp
         public int StickAt { get; private set; }     // left stick, then right stick 36 bytes later
         public bool FullLayout { get { return BackAt > 0 && TriggerAt > 0; } }
         public bool IsG7Pro { get; private set; }
-        public bool IsK2 { get; private set; }
         // Tarantula CE: 7 more buttons after L4 and R4 (C1-C4, T1-T3), in the same 169-byte entries.
         public bool HasExtraButtons { get; private set; }
         static readonly string[] T3ceIds = { "103d", "10ff", "090d" };
@@ -774,7 +773,7 @@ namespace MouseSettingsApp
             if (T3ceIds.Contains(pid)) { BackAt = 176; TriggerAt = 1697; StickAt = 1761; HasExtraButtons = true; }
             else if (Supported.TryGetValue(pid, out name) && name.Contains("G7 Pro")) { BackAt = 176; TriggerAt = 852; StickAt = 916; IsG7Pro = true; }
             // K2 8K: the same 1070-byte layout as the G7 Pro 8K in GameSir Connect (4 back buttons, then triggers and sticks).
-            else if (Supported.TryGetValue(pid, out name) && name.Contains("K2")) { BackAt = 176; TriggerAt = 852; StickAt = 916; IsK2 = true; }
+            else if (Supported.TryGetValue(pid, out name) && name.Contains("K2")) { BackAt = 176; TriggerAt = 852; StickAt = 916; }
         }
 
         public static GameSirPad Open() { return Open(false); }
@@ -1750,7 +1749,6 @@ namespace MouseSettingsApp
         public int DpiMin { get { return table.Count > 0 ? table[0].Key : fam.Min; } }
         public int DpiMax { get { return table.Count > 0 ? table[table.Count - 1].Key : fam.Max; } }
 
-        public static bool Known(string pid) { return Fams.Any(f => f.Pids.Contains(pid + ":")); }
 
         // What Axiontune last set (or saved), since the mouse can't be asked.
         public void Seed(int rate, int dpi)
@@ -2810,7 +2808,9 @@ namespace MouseSettingsApp
         }
         // Nagle's delay is turned off per network connection: TcpAckFrequency and TCPNoDelay set to 1 on every interface.
         const string PowerThrottleKey = @"SYSTEM\CurrentControlSet\Control\Power\PowerThrottling", DoKey = @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization";
+#if !STORE
         const string WuAuKey = @"SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
+#endif
         const string PowerSessionKey = @"SYSTEM\CurrentControlSet\Control\Session Manager\Power";
         const string KernelKey = @"SYSTEM\CurrentControlSet\Control\Session Manager\kernel", TcpIf = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
         static string[] TcpInterfaces()
@@ -2945,8 +2945,12 @@ namespace MouseSettingsApp
         const string AdInfo = @"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo";
         const string Content = @"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
         const string Privacy = @"Software\Microsoft\Windows\CurrentVersion\Privacy";
+#if !STORE
         const string WerKey = @"Software\Microsoft\Windows\Windows Error Reporting";
+#endif
+#if !STORE
         const string SearchPol = @"Software\Policies\Microsoft\Windows\Explorer";
+#endif
 
         static bool Animations() { int v = 0; Native.SpiGetInt(0x1042, 0, ref v, 0); return v != 0; }   // SPI_GETCLIENTAREAANIMATION
         static void SetAnimations(bool on) { Native.SpiSet(0x1043, 0, (IntPtr)(on ? 1 : 0), 3); }      // SPI_SETCLIENTAREAANIMATION, save + tell apps
@@ -3068,6 +3072,7 @@ namespace MouseSettingsApp
                 Raw = () => DwordRaw(AdInfo, "Enabled"),
                 Restore = r => DwordRestore(AdInfo, "Enabled", r)
             },
+#if !STORE   // no switch of its own in Windows Settings: not in the Store version
             new Item
             {
                 Key = "webresults", Name = "Web results in Start search", Best = false, Admin = true,
@@ -3077,6 +3082,7 @@ namespace MouseSettingsApp
                 Raw = () => DwordRaw(SearchPol, "DisableSearchBoxSuggestions"),
                 Restore = r => DwordRestore(SearchPol, "DisableSearchBoxSuggestions", r)
             },
+#endif
             new Item
             {
                 Key = "tips", Name = "Windows tips and suggestions", Best = false,
@@ -3188,6 +3194,7 @@ namespace MouseSettingsApp
                 Raw = () => LmRaw(PowerSessionKey, "HiberbootEnabled"),
                 Restore = r => LmRestore(PowerSessionKey, r)
             },
+#if !STORE   // no switch of its own in Windows Settings: not in the Store version
             new Item
             {
                 Key = "norestart", Name = "Updates restarting my PC", Best = false, Admin = true,
@@ -3197,6 +3204,7 @@ namespace MouseSettingsApp
                 Raw = () => LmRaw(WuAuKey, "NoAutoRebootWithLoggedOnUsers"),
                 Restore = r => LmRestore(WuAuKey, r)
             },
+#endif
             new Item
             {
                 Key = "transparency", Name = "Transparency effects", Best = false,
@@ -3256,15 +3264,17 @@ namespace MouseSettingsApp
                 Raw = () => DeskRaw("AutoEndTasks", "HungAppTimeout", "WaitToKillAppTimeout"),
                 Restore = r => DeskRestore(r, "AutoEndTasks", "HungAppTimeout", "WaitToKillAppTimeout")
             },
+#if !STORE   // no switch of its own in Windows Settings: not in the Store version
             new Item
             {
-                Key = "silentinstalls", Name = "Windows installing apps by itself", Best = true,
+                Key = "silentinstalls", Name = "Windows installing apps by itself", Best = false,
                 Desc = "Windows can quietly add promoted apps and games. Off stops them using disk space and background time.",
                 Get = () => (GetDword(Content, "SilentInstalledAppsEnabled") ?? 1) != 0,
                 Set = on => SetDword(Content, "SilentInstalledAppsEnabled", on ? 1 : 0),
                 Raw = () => DwordRaw(Content, "SilentInstalledAppsEnabled"),
                 Restore = r => DwordRestore(Content, "SilentInstalledAppsEnabled", r)
             },
+#endif
             new Item
             {
                 Key = "startads", Name = "Suggested apps in Start", Best = false,
@@ -3310,6 +3320,7 @@ namespace MouseSettingsApp
                 Raw = () => DwordRaw(Content, "SubscribedContent-310093Enabled"),
                 Restore = r => DwordRestore(Content, "SubscribedContent-310093Enabled", r)
             },
+#if !STORE   // no switch of its own in Windows Settings: not in the Store version
             new Item
             {
                 Key = "errreports", Name = "Error reports sent to Microsoft", Best = false,
@@ -3319,6 +3330,7 @@ namespace MouseSettingsApp
                 Raw = () => DwordRaw(WerKey, "Disabled"),
                 Restore = r => DwordRestore(WerKey, "Disabled", r)
             },
+#endif
             new Item
             {
                 Key = "bgapps", Name = "Apps running in the background", Best = false,
@@ -5149,10 +5161,8 @@ namespace MouseSettingsApp
         // the list. Now requests are spaced out (about 20 per 10 seconds) and a "429" is waited out and tried again.
         static readonly object gate = new object();
         static readonly Queue<DateTime> recent = new Queue<DateTime>();
-        public static int Requests;
         static void Throttle()
         {
-            Interlocked.Increment(ref Requests);
             lock (gate)
             {
                 while (true)
@@ -5565,24 +5575,6 @@ namespace MouseSettingsApp
             }
         }
 
-        public class Gear { public char Kind; public string Name; public long People; }
-
-        // Reading also keeps the entries alive (the counters forget what nobody looks at for about 5 months).
-        public static List<Gear> ReadGear()
-        {
-            long n = Math.Min(500, Counter.Read("gear-n"));
-            var rows = new Gear[Math.Max(0, (int)n)];
-            Parallel(rows.Length, i =>
-            {
-                string t = Counter.ReadText("gt-", i + 1);
-                if (t.Length < 3) return;
-                var g = new Gear { Kind = t[0], Name = t.Substring(1) };
-                g.People = Math.Max(1, Counter.Read("gp-" + g.Kind + "-" + Slug(g.Name)));   // it is on the list, so at least one PC has it
-                rows[i] = g;
-            });
-            // the same model written two ways (case, spacing) is one entry
-            return rows.Where(r => r != null).GroupBy(r => r.Kind + "-" + Slug(r.Name)).Select(gr => gr.First()).ToList();
-        }
 
         // Mouse settings people run, counted once per PC and value: the DPI and polling rate are rounded to a common step.
         public static readonly int[] DpiSteps = { 400, 500, 800, 1000, 1200, 1600, 2000, 2400, 3200, 4000, 6400 };
@@ -5602,15 +5594,6 @@ namespace MouseSettingsApp
                 settingsSent.Add(key);
             }
         }
-        public static Dictionary<string, long> ReadSettings()
-        {
-            var keys = DpiSteps.Select(v => "dpi-" + v).Concat(RateSteps.Select(v => "hz-" + v)).ToList();
-            var vals = new long[keys.Count];
-            Parallel(keys.Count, i => { vals[i] = Math.Max(0, Counter.Read("cs-" + keys[i])); });
-            var d = new Dictionary<string, long>();
-            for (int i = 0; i < keys.Count; i++) d[keys[i]] = vals[i];
-            return d;
-        }
 
         public class User { public string Name; public int Slot; public List<string> Gear = new List<string>(); }
 
@@ -5618,13 +5601,12 @@ namespace MouseSettingsApp
         // One counter per value ("uv<slot>-dpi" ...), 0 = not shared. Changed values are sent again; turning it off puts 0 back.
         static readonly string[] SetNames = { "dpi", "hz", "sens", "mhz" };
         static readonly object pushLock = new object();
-        public static string LastPush = "";
         public static int LiveDpi, LiveRate;   // what the mouse itself reported last (Store only keeps what was set in the app)
         public static void PushSettings(bool clearAll)
         {
             lock (pushLock)
             {
-                string slot = Store.UserSlot; string pe = "";
+                string slot = Store.UserSlot;
                 if (slot.Length == 0) return;
                 var want = new int[4];
                 if (!clearAll && Store.ShowSetup && Store.ShareSettings)
@@ -5636,7 +5618,7 @@ namespace MouseSettingsApp
                         want[2] = Math.Max(0, Math.Min(20, System.Windows.Forms.SystemInformation.MouseSpeed));
                         var d = Displays.All().FirstOrDefault(); want[3] = d == null ? 0 : Math.Max(0, Math.Min(1000, d.Hz));
                     }
-                    catch (Exception ex) { pe = ex.Message; }
+                    catch { }
                 }
                 var sent = new int[] { -1, -1, -1, -1 };
                 var sp = Store.SetSent.Split('|');
@@ -5658,7 +5640,6 @@ namespace MouseSettingsApp
                     else if (Counter.Set(key, want[i], keys[i])) sent[i] = want[i];
                 }
                 try { Store.SetKeys = string.Join(",", keys); Store.SetSent = string.Join("|", sent); } catch { }
-                LastPush = "push slot=" + slot + " show=" + Store.ShowSetup + " share=" + Store.ShareSettings + " want=" + string.Join("/", want) + " sent=" + string.Join("/", sent) + " err=" + pe + " dpi=" + Store.MouseDpi + " poll=" + Store.PollRate;
             }
         }
         // dpi, polling rate, pointer speed, monitor Hz of one member (0 = not shared)
@@ -5667,6 +5648,20 @@ namespace MouseSettingsApp
             var r = new int[4];
             for (int i = 0; i < 4; i++) r[i] = (int)Math.Max(-1, Counter.Read("uv" + slot + "-" + SetNames[i]));   // -1 = couldn't read it (not the same as "not shared")
             return r;
+        }
+
+        // Names a report was accepted for: taken off everyone's list with the next update (small letters, like "badname").
+        static readonly string[] Removed = { };
+        static bool Allowed(User u)
+        {
+            string n = u.Name.ToLowerInvariant();
+            return !Bad.Any(b => n.Contains(b)) && !Removed.Contains(n);
+        }
+        // The page where a name is reported to the maker, filled in with the name.
+        public static string ReportUrl(string name)
+        {
+            return "https://github.com/zythe27/Axiontune/issues/new?title=" + Uri.EscapeDataString("Community report: " + name)
+                + "&body=" + Uri.EscapeDataString("Name in Community: " + name + "\n\nWhat is wrong with it?\n");
         }
 
         // Reading every slot's name and gear cost about 30 requests (the service allows ~2 per second), so Refresh took 20+ seconds.
@@ -5699,7 +5694,7 @@ namespace MouseSettingsApp
                 }
             }
             catch { }
-            return list.OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            return list.Where(Allowed).OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
         static void SaveCache()
         {
@@ -5714,7 +5709,7 @@ namespace MouseSettingsApp
         static List<User> Snapshot(User[] users)
         {
             User[] c; lock (users) c = (User[])users.Clone();
-            return c.Where(u => u != null).GroupBy(u => u.Name, StringComparer.OrdinalIgnoreCase).Select(gr => gr.Last()).OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            return c.Where(u => u != null && Allowed(u)).GroupBy(u => u.Name, StringComparer.OrdinalIgnoreCase).Select(gr => gr.Last()).OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
         // progress (optional) is called with the people found so far, so the page can fill in while the rest is read.
         public static List<User> ReadNames(bool force, Action<List<User>> progress)
@@ -7557,7 +7552,6 @@ namespace MouseSettingsApp
         public string Vendor { get { return "1532"; } }
         public void UseOnboardMemory() { }
 
-        public static bool Present() { return Hid.Paths().Any(p => p.ToLowerInvariant().Contains("vid_1532")); }
 
         // The first Razer mouse that answers (or the one at this device path, when given).
         public static RazerMouse Open(string onlyPath = null)
@@ -10166,7 +10160,6 @@ namespace MouseSettingsApp
         }
 
         // Just the galaxy on space, square and edge to edge (no A, no rounded tile): the Galaxy background.
-        public static Bitmap GalaxyArt(int n, Color acc) { return Render(n, acc, false, true); }
 
         static Bitmap Render(int N, Color acc, bool small, bool art = false)
         {
@@ -10425,7 +10418,6 @@ namespace MouseSettingsApp
         }
 
         // Writes a multi-size .ico (PNG images inside, Windows Vista and later).
-        public static void SaveIco(string path) { SaveIco(path, Ui.Accent); }
         public static void SaveIco(string path, Color back)
         {
             int[] sizes = { 16, 24, 32, 48, 64, 256 };
@@ -10453,444 +10445,6 @@ namespace MouseSettingsApp
     // Draws one frame of the picked animation for the whole window into Frame (see-through where nothing is drawn).
     // The sidebar, the pages and their see-through labels each paint their own piece of it over their normal color.
     // The window runs it on a timer only while it is on screen and in front, never while a game is open.
-    // Plays a video file (like a Wallpaper Engine video wallpaper) with Windows' own Media Foundation, on its own thread.
-    // Each frame is made exactly window-sized (scaled to cover, centered, faded to the strength) so drawing it costs only a copy.
-    // It only decodes while someone asks for frames: when the background pauses (game open, minimized), so does the video.
-    sealed class VideoBg
-    {
-        [DllImport("mfplat.dll")] static extern int MFStartup(int version, int flags);
-        [DllImport("mfplat.dll")] static extern int MFCreateAttributes(out IntPtr attrs, int size);
-        [DllImport("mfplat.dll")] static extern int MFCreateMediaType(out IntPtr type);
-        [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode)] static extern int MFCreateSourceReaderFromURL(string url, IntPtr attrs, out IntPtr reader);
-        [DllImport("ole32.dll")] static extern int CoInitializeEx(IntPtr r, int coinit);
-        [DllImport("mfplat.dll")] static extern int MFCreateDXGIDeviceManager(out int token, out IntPtr manager);
-        [DllImport("d3d11.dll")] static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr soft, int flags, IntPtr levels, int nLevels, int sdk, out IntPtr device, out int level, out IntPtr context);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DSetUnk(IntPtr self, ref Guid key, IntPtr v);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DReset(IntPtr self, IntPtr device, int token);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DProtect(IntPtr self, [MarshalAs(UnmanagedType.Bool)] bool on);
-        static Guid D3DManagerKey = new Guid("ec822da0-e1e9-4b29-a0d8-563c719f5269");
-        static Guid IidMultithread = new Guid("9b7e4e00-342c-4106-a19f-4f2704f689f0");
-        IntPtr device, manager;
-
-        // COM calls by their place in the object's table of methods (no type library needed).
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DRelease(IntPtr self);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DSetU32(IntPtr self, ref Guid key, int v);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DGetU32(IntPtr self, ref Guid key, out int v);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DGetU64(IntPtr self, ref Guid key, out long v);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DSetGuid(IntPtr self, ref Guid key, ref Guid v);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DSetSel(IntPtr self, int stream, [MarshalAs(UnmanagedType.Bool)] bool on);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DGetType(IntPtr self, int stream, out IntPtr type);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DSetType(IntPtr self, int stream, IntPtr reserved, IntPtr type);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DSeek(IntPtr self, ref Guid fmt, ref PropVar pos);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DRead(IntPtr self, int stream, int flags, out int actual, out int sflags, out long ts, out IntPtr sample);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DToBuf(IntPtr self, out IntPtr buf);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DLock(IntPtr self, out IntPtr data, out int max, out int cur);
-        [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int DUnlock(IntPtr self);
-        [StructLayout(LayoutKind.Explicit, Size = 24)] struct PropVar { [FieldOffset(0)] public short vt; [FieldOffset(8)] public long v; }
-
-        static T M<T>(IntPtr obj, int slot) where T : class
-        {
-            IntPtr vt = Marshal.ReadIntPtr(obj);
-            return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(vt, slot * IntPtr.Size), typeof(T)) as T;
-        }
-        static void Rel(IntPtr p) { if (p != IntPtr.Zero) M<DRelease>(p, 2)(p); }
-        static void Ok(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
-
-        static Guid ReaderVideoProc = new Guid("fb394f3d-ccf1-42ee-bbb3-f9b845d5681d");
-        static Guid ReaderAdvancedProc = new Guid("0f81da2c-b537-4672-a8b2-a681b17307a3");
-        static Guid HardwareMft = new Guid("a634a91c-822b-41b9-a494-4de4643612b0");
-        static Guid MajorType = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
-        static Guid SubType = new Guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
-        static Guid TypeVideo = new Guid("73646976-0000-0010-8000-00aa00389b71");
-        static Guid FormatRgb32 = new Guid("00000016-0000-0010-8000-00aa00389b71");
-        static Guid FormatNv12 = new Guid("3231564e-0000-0010-8000-00aa00389b71");
-        static Guid FrameSize = new Guid("1652c33d-d6b2-4012-b834-72030849a37d");
-        static Guid DefaultStride = new Guid("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
-        const int FirstVideo = unchecked((int)0xFFFFFFFC), AllStreams = unchecked((int)0xFFFFFFFE);
-
-        readonly string path;
-        readonly object lk = new object();
-        volatile bool stop;
-        int[] ready; Size readySize; int readyNo, takenNo;   // newest finished frame
-        Size want = new Size(1280, 720); float power = 1f; double speed = 1; int blur;
-        int lastAsk = Environment.TickCount;
-        string openError; readonly ManualResetEvent opened = new ManualResetEvent(false);
-
-        public Size VideoSize { get; private set; }
-
-        VideoBg(string path) { this.path = path; }
-
-        // Starts playing; returns null and an error when Windows can't play the file.
-        public static VideoBg Open(string path, out string error)
-        {
-            var v = new VideoBg(path);
-            var th = new Thread(v.Run) { IsBackground = true, Name = "Axiontune video", Priority = ThreadPriority.BelowNormal };
-            th.SetApartmentState(ApartmentState.MTA);
-            th.Start();
-            if (!v.opened.WaitOne(8000)) { v.stop = true; error = "That video took too long to open."; return null; }
-            if (v.openError != null) { v.stop = true; error = v.openError; return null; }
-            error = null;
-            return v;
-        }
-
-        public void Stop() { stop = true; }
-
-        // Called every frame of the background: the size to make, the strength and speed. Gives the newest frame, or null.
-        public bool Take(Size size, float strength, double spd, int blurLevel, Bitmap into)
-        {
-            lock (lk)
-            {
-                if (blurLevel != blur) takenNo = -1;   // a new blur: the next frame is made fresh
-                blur = blurLevel; want = size; power = strength; speed = Math.Max(.1, spd); lastAsk = Environment.TickCount;
-                if (ready != null && readySize != into.Size) takenNo = readyNo;   // made for another size: drop it, a new one comes
-                if (ready == null || readyNo == takenNo || readySize != into.Size) return false;
-                var bd = into.LockBits(new Rectangle(0, 0, into.Width, into.Height), System.Drawing.Imaging.ImageLockMode.WriteOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                try
-                {
-                    if (bd.Stride == into.Width * 4) Marshal.Copy(ready, 0, bd.Scan0, into.Width * into.Height);
-                    else for (int y = 0; y < into.Height; y++) Marshal.Copy(ready, y * into.Width, bd.Scan0 + y * bd.Stride, into.Width);
-                }
-                finally { into.UnlockBits(bd); }
-                takenNo = readyNo;
-                return true;
-            }
-        }
-
-        IntPtr reader;
-        int vw, vh, stride;
-
-        // Asks for the decoder's own NV12 frames (Windows' colour converter cost a lot more), or colour frames when the
-        // decoder can't give NV12.
-        bool nv12;
-        bool SetOutput()
-        {
-            foreach (var sub in new[] { FormatNv12, FormatRgb32 })
-            {
-                IntPtr t;
-                if (MFCreateMediaType(out t) < 0) return false;
-                try
-                {
-                    var s2 = sub;
-                    M<DSetGuid>(t, 24)(t, ref MajorType, ref TypeVideo);
-                    M<DSetGuid>(t, 24)(t, ref SubType, ref s2);
-                    if (M<DSetType>(reader, 7)(reader, FirstVideo, IntPtr.Zero, t) < 0) continue;
-                }
-                finally { Rel(t); }
-                nv12 = sub == FormatNv12;
-                IntPtr cur;
-                Ok(M<DGetType>(reader, 6)(reader, FirstVideo, out cur));
-                try
-                {
-                    long fs; Ok(M<DGetU64>(cur, 8)(cur, ref FrameSize, out fs));
-                    vw = (int)(fs >> 32); vh = (int)(fs & 0xFFFFFFFF);
-                    int st; stride = M<DGetU32>(cur, 7)(cur, ref DefaultStride, out st) >= 0 ? st : vw * (nv12 ? 1 : 4);
-                }
-                finally { Rel(cur); }
-                return true;
-            }
-            return false;
-        }
-
-        // A quick soft blur (two box passes each way) on a small frame; r = reach in pixels.
-        public static void BoxBlur(int[] px, int w, int h, int r)
-        {
-            var tmp = new int[Math.Max(w, h)];
-            for (int pass = 0; pass < 2; pass++)
-            {
-                for (int y = 0; y < h; y++) BlurLine(px, y * w, 1, w, r, tmp);
-                for (int x = 0; x < w; x++) BlurLine(px, x, w, h, r, tmp);
-            }
-        }
-        static void BlurLine(int[] px, int start, int step, int n, int r, int[] tmp)
-        {
-            int span = r * 2 + 1;
-            for (int i = 0; i < n; i++) tmp[i] = px[start + i * step];
-            for (int i = 0; i < n; i++)
-            {
-                int a = 0, rr = 0, g = 0, b = 0;
-                for (int k = -r; k <= r; k++)
-                {
-                    int c = tmp[Math.Max(0, Math.Min(n - 1, i + k))];
-                    a += (c >> 24) & 0xFF; rr += (c >> 16) & 0xFF; g += (c >> 8) & 0xFF; b += c & 0xFF;
-                }
-                px[start + i * step] = ((a / span) << 24) | ((rr / span) << 16) | ((g / span) << 8) | (b / span);
-            }
-        }
-
-        static Size CoverOf(Size video, Size area)
-        {
-            double s = Math.Max(area.Width / (double)Math.Max(1, video.Width), area.Height / (double)Math.Max(1, video.Height));
-            return new Size(Math.Max(2, (int)Math.Ceiling(video.Width * s)), Math.Max(2, (int)Math.Ceiling(video.Height * s)));
-        }
-
-        void Run()
-        {
-            try
-            {
-                CoInitializeEx(IntPtr.Zero, 0);
-                Ok(MFStartup(0x20070, 1));
-                IntPtr attrs;
-                Ok(MFCreateAttributes(out attrs, 3));
-                try
-                {
-                    M<DSetU32>(attrs, 21)(attrs, ref HardwareMft, 1);
-                    // with the advanced reader every frame comes through (the plain graphics card path skipped to every ~2.5 s)
-                    M<DSetU32>(attrs, 21)(attrs, ref ReaderAdvancedProc, 1);
-                    // the graphics card helps where it can; Axiontune turns the frames into pixels itself, only those shown
-                    try
-                    {
-                        int level; IntPtr ctx;
-                        if (D3D11CreateDevice(IntPtr.Zero, 1, IntPtr.Zero, 0x800 | 0x20, IntPtr.Zero, 0, 7, out device, out level, out ctx) >= 0)
-                        {
-                            Rel(ctx);
-                            IntPtr mt;
-                            if (Marshal.QueryInterface(device, ref IidMultithread, out mt) >= 0) { M<DProtect>(mt, 5)(mt, true); Rel(mt); }
-                            int token;
-                            Ok(MFCreateDXGIDeviceManager(out token, out manager));
-                            Ok(M<DReset>(manager, 7)(manager, device, token));
-                            Ok(M<DSetUnk>(attrs, 27)(attrs, ref D3DManagerKey, manager));
-                        }
-                    }
-                    catch { }
-                    int hr = MFCreateSourceReaderFromURL(path, attrs, out reader);
-                    if (hr < 0)
-                    {
-                        // no graphics card decoding: the processor, with Windows' colour conversion as a last resort
-                        Rel(attrs); attrs = IntPtr.Zero; Ok(MFCreateAttributes(out attrs, 1));
-                        M<DSetU32>(attrs, 21)(attrs, ref ReaderVideoProc, 1);
-                        Ok(MFCreateSourceReaderFromURL(path, attrs, out reader));
-                    }
-                }
-                finally { Rel(attrs); }
-                M<DSetSel>(reader, 4)(reader, AllStreams, false);
-                Ok(M<DSetSel>(reader, 4)(reader, FirstVideo, true));
-                if (!SetOutput()) throw new Exception("no picture");
-                VideoSize = new Size(vw, vh);
-            }
-            catch
-            {
-                openError = "Windows can't play that video here (it may need a codec, like VP9 for .webm). Try an .mp4.";
-                Rel(reader); reader = IntPtr.Zero; Rel(manager); manager = IntPtr.Zero; Rel(device); device = IntPtr.Zero;
-                opened.Set(); return;
-            }
-            opened.Set();
-
-            var clock = Stopwatch.StartNew();
-            double playPos = 0, lastWall = 0;      // seconds of video played; wall clock at the last step
-            byte[] raw = null; int[] work = null, small = null, outBuf = null;
-            try
-            {
-                while (!stop)
-                {
-                    Size area; float pw; double spd; bool idle; int bl;
-                    lock (lk) { area = want; pw = power; spd = speed; bl = blur; idle = unchecked(Environment.TickCount - lastAsk) > 600; }
-                    double now = clock.Elapsed.TotalSeconds;
-                    if (idle) { lastWall = now; Thread.Sleep(120); continue; }   // paused: the video waits where it is
-                    playPos += (now - lastWall) * spd; lastWall = now;
-
-                    int actual, sflags; long ts; IntPtr sample;
-                    if (M<DRead>(reader, 9)(reader, FirstVideo, 0, out actual, out sflags, out ts, out sample) < 0) break;
-                    if ((sflags & 2) != 0)   // end: start over
-                    {
-                        Rel(sample);
-                        var pos = new PropVar { vt = 20, v = 0 }; var fmt = Guid.Empty;
-                        M<DSeek>(reader, 8)(reader, ref fmt, ref pos);
-                        playPos = 0; lastWall = clock.Elapsed.TotalSeconds;
-                        continue;
-                    }
-                    if ((sflags & 1) != 0) { Rel(sample); break; }
-                    if ((sflags & 0x20) != 0) SetOutput();          // the stream changed its format
-                    if (sample == IntPtr.Zero) continue;
-                    try
-                    {
-                        double at = ts / 1e7;
-                        if (at < playPos - .25) continue;                  // late: skip drawing it, catch up
-                        while (!stop && at > playPos + .002)               // early: wait for its moment
-                        {
-                            Thread.Sleep(Math.Max(1, Math.Min(40, (int)((at - playPos) / spd * 1000))));
-                            double n2 = clock.Elapsed.TotalSeconds;
-                            bool still; lock (lk) still = unchecked(Environment.TickCount - lastAsk) <= 600;
-                            if (still) playPos += (n2 - lastWall) * spd;
-                            lastWall = n2;
-                        }
-                        // like Wallpaper Engine: only frames that get shown leave the graphics card. Videos often run at
-                        // 60-120 fps while the background shows 30; the rest are decoded on the card and dropped there.
-                        bool shownLast; lock (lk) shownLast = ready == null || readyNo == takenNo;
-                        if (!shownLast) continue;
-                        if (area.Width < 8 || area.Height < 8) continue;
-                        // blurry: made small, softened, then stretched up to the window
-                        Size make = bl == 0 ? area : new Size(Math.Max(16, (int)(area.Width * (bl == 1 ? .25 : .1))), Math.Max(16, (int)(area.Height * (bl == 1 ? .25 : .1))));
-                        if (small == null || small.Length != make.Width * make.Height) small = new int[make.Width * make.Height];
-                        IntPtr buf;
-                        if (M<DToBuf>(sample, 41)(sample, out buf) < 0) continue;
-                        bool got = false;
-                        try
-                        {
-                            IntPtr data; int max, cur;
-                            if (M<DLock>(buf, 3)(buf, out data, out max, out cur) < 0) continue;
-                            try
-                            {
-                                if (nv12)
-                                {
-                                    if (raw == null || raw.Length < cur) raw = new byte[cur];
-                                    Marshal.Copy(data, raw, 0, cur);
-                                    int st = Math.Max(vw, Math.Abs(stride));
-                                    int rows = (int)(cur * 2L / 3 / st);              // the picture's rows plus any padding
-                                    if (rows < vh) { st = vw; rows = vh; }
-                                    if ((long)st * rows * 3 / 2 <= cur) { FitNv12(raw, st, rows, vw, vh, small, make.Width, make.Height, bl == 0 ? pw : 1f); got = true; }
-                                }
-                                else
-                                {
-                                    int w = vw, h = vh, st = stride;
-                                    if (Math.Abs(st) * h > cur) st = cur / Math.Max(1, h);
-                                    if (work == null || work.Length < w * h) work = new int[w * h];
-                                    for (int y = 0; y < h; y++)
-                                        Marshal.Copy(st >= 0 ? data + y * st : data + (h - 1 - y) * -st, work, y * w, w);
-                                    Fit(work, vw, vh, small, make.Width, make.Height, bl == 0 ? pw : 1f);
-                                    got = true;
-                                }
-                            }
-                            finally { M<DUnlock>(buf, 4)(buf); }
-                        }
-                        finally { Rel(buf); }
-                        if (!got) continue;
-                        int[] done;
-                        if (bl == 0) { done = small; small = null; }
-                        else
-                        {
-                            BoxBlur(small, make.Width, make.Height, bl);
-                            if (outBuf == null || outBuf.Length != area.Width * area.Height) outBuf = new int[area.Width * area.Height];
-                            Fit(small, make.Width, make.Height, outBuf, area.Width, area.Height, pw);
-                            done = outBuf; outBuf = null;
-                        }
-                        lock (lk)
-                        {
-                            var t = ready; ready = done; readySize = area; readyNo++;
-                            // the old frame's memory is reused for the next one
-                            if (t != null) { if (bl == 0) small = t; else outBuf = t; }
-                        }
-                    }
-                    finally { Rel(sample); }
-                }
-            }
-            catch { }
-            finally { Rel(reader); reader = IntPtr.Zero; Rel(manager); manager = IntPtr.Zero; Rel(device); device = IntPtr.Zero; }
-        }
-
-        // Turns an NV12 video frame (brightness, then half-size colour) into the window's pixels in one pass: scaled to
-        // cover the area (centered), smooth brightness, opaque and faded to the strength, on every core. HD colours (BT.709).
-        static void FitNv12(byte[] src, int st, int rows, int sw, int sh, int[] dst, int dw, int dh, float power)
-        {
-            double s = Math.Max(dw / (double)sw, dh / (double)sh);
-            double ox = (sw * s - dw) / 2, oy = (sh * s - dh) / 2;
-            int m = Math.Max(0, Math.Min(256, (int)(power * 256)));
-            int uv0 = st * rows;
-            var xs = new int[dw]; var xw = new int[dw];
-            for (int x = 0; x < dw; x++)
-            {
-                double fx = Math.Max(0, Math.Min(sw - 1.001, (x + ox + .5) / s - .5));
-                xs[x] = (int)fx; xw[x] = (int)((fx - xs[x]) * 256);
-            }
-            int parts = Math.Max(1, Math.Min(8, Environment.ProcessorCount));
-            using (var done = new CountdownEvent(parts))
-            {
-                for (int pi = 0; pi < parts; pi++)
-                {
-                    int y0 = dh * pi / parts, y1 = dh * (pi + 1) / parts;
-                    ThreadPool.QueueUserWorkItem(_ =>
-                    {
-                        try
-                        {
-                            for (int y = y0; y < y1; y++)
-                            {
-                                double fy = Math.Max(0, Math.Min(sh - 1.001, (y + oy + .5) / s - .5));
-                                int r0 = (int)fy, wy = (int)((fy - r0) * 256), iy = 256 - wy;
-                                int a0 = r0 * st, a1 = Math.Min(r0 + 1, sh - 1) * st, o = y * dw;
-                                int uvRow = uv0 + Math.Min((sh - 1) / 2, (int)((fy + .5) / 2)) * st;
-                                for (int x = 0; x < dw; x++)
-                                {
-                                    int c0 = xs[x], c1 = c0 + 1 < sw ? c0 + 1 : c0, wx = xw[x];
-                                    int top = src[a0 + c0] * (256 - wx) + src[a0 + c1] * wx, bot = src[a1 + c0] * (256 - wx) + src[a1 + c1] * wx;
-                                    int Y = (top * iy + bot * wy) >> 16;
-                                    int ui = uvRow + (((c0 + (wx >> 7)) >> 1) << 1);
-                                    int d = src[ui] - 128, e = src[ui + 1] - 128, c = (Y - 16) * 298;
-                                    int r = (c + 459 * e + 128) >> 8, g = (c - 55 * d - 136 * e + 128) >> 8, b = (c + 541 * d + 128) >> 8;
-                                    r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b;
-                                    dst[o + x] = ((255 * m >> 8) << 24) | ((r * m >> 8) << 16) | ((g * m >> 8) << 8) | (b * m >> 8);
-                                }
-                            }
-                        }
-                        catch { }
-                        finally { done.Signal(); }
-                    });
-                }
-                done.Wait();
-            }
-        }
-
-        // Scales the frame to cover the area (centered), smooth, opaque and faded to the strength, on every core.
-        static void Fit(int[] src, int sw, int sh, int[] dst, int dw, int dh, float power)
-        {
-            double s = Math.Max(dw / (double)sw, dh / (double)sh);
-            double ox = (sw * s - dw) / 2, oy = (sh * s - dh) / 2;
-            int m = Math.Max(0, Math.Min(256, (int)(power * 256)));
-            bool exact = Math.Abs(s - 1) < 1e-6;
-            var xs = new int[dw]; var xw = new int[dw];
-            for (int x = 0; x < dw; x++)
-            {
-                double fx = Math.Max(0, Math.Min(sw - 1.001, (x + ox + .5) / s - .5));
-                xs[x] = (int)fx; xw[x] = (int)((fx - xs[x]) * 256);
-            }
-            int parts = Math.Max(1, Math.Min(8, Environment.ProcessorCount));
-            using (var done = new CountdownEvent(parts))
-            {
-                for (int pi = 0; pi < parts; pi++)
-                {
-                    int y0 = dh * pi / parts, y1 = dh * (pi + 1) / parts;
-                    ThreadPool.QueueUserWorkItem(_ =>
-                    {
-                        try
-                        {
-                            for (int y = y0; y < y1; y++)
-                            {
-                                double fy = Math.Max(0, Math.Min(sh - 1.001, (y + oy + .5) / s - .5));
-                                int r0 = (int)fy, wy = exact ? 0 : (int)((fy - r0) * 256), iy = 256 - wy;
-                                int a0 = r0 * sw, a1 = Math.Min(r0 + 1, sh - 1) * sw, o = y * dw;
-                                for (int x = 0; x < dw; x++)
-                                {
-                                    int c0 = xs[x], p;
-                                    if (exact) p = src[a0 + c0];
-                                    else
-                                    {
-                                        int c1 = c0 + 1 < sw ? c0 + 1 : c0, wx = xw[x], ix = 256 - wx;
-                                        int p00 = src[a0 + c0], p01 = src[a0 + c1], p10 = src[a1 + c0], p11 = src[a1 + c1];
-                                        int tG = (((p00 >> 8) & 0xFF) * ix + ((p01 >> 8) & 0xFF) * wx) >> 8;
-                                        int tRB = (((p00 & 0xFF00FF) * ix + (p01 & 0xFF00FF) * wx) >> 8) & 0xFF00FF;
-                                        int bG = (((p10 >> 8) & 0xFF) * ix + ((p11 >> 8) & 0xFF) * wx) >> 8;
-                                        int bRB = (((p10 & 0xFF00FF) * ix + (p11 & 0xFF00FF) * wx) >> 8) & 0xFF00FF;
-                                        p = (((tG * iy + bG * wy) >> 8) << 8) | (((tRB * iy + bRB * wy) >> 8) & 0xFF00FF);
-                                    }
-                                    // opaque, then the strength on every channel (premultiplied, like the other layers)
-                                    int rb = (((p & 0xFF00FF) * m) >> 8) & 0xFF00FF, g = ((((p >> 8) & 0xFF) * m) >> 8) & 0xFF;
-                                    dst[o + x] = ((255 * m >> 8) << 24) | (g << 8) | rb;
-                                }
-                            }
-                        }
-                        catch { }
-                        finally { done.Signal(); }
-                    });
-                }
-                done.Wait();
-            }
-        }
-
-        public static bool IsVideo(string path)
-        {
-            string e = (Path.GetExtension(path ?? "") ?? "").ToLowerInvariant();
-            return e == ".mp4" || e == ".webm" || e == ".mov" || e == ".wmv" || e == ".m4v" || e == ".avi" || e == ".mkv";
-        }
-    }
-
     static class Backdrop
     {
         // 6 was "Your picture" (a picked file or a Wallpaper Engine wallpaper): taken out, its number stays unused.
@@ -10914,101 +10468,36 @@ namespace MouseSettingsApp
             }
         }
         public const int Picture = 6;
-        public static int Style, Area, Speed = 1, Strength = 1, Blur = 0;   // Blur: pictures and videos, 0 clear to 2 blurry
+        public static int Style, Area, Speed = 1, Strength = 1;
         public static bool Always;
         public static Bitmap Frame;
         public static Control Root;                    // the main window: Frame is in its client coordinates
         static double t;
         static float[] sx, sy, sz, sph, sl;            // stars: place (0-1), size, twinkle phase, depth layer
         static float[] cx, cy, cvx, cvy;               // constellation: dots (place 0-1, drift)
-        static Image pic; static MemoryStream picData;
-        static int picFrames, picIndex; static int[] picDelays; static double picClock;
-        static Bitmap picCover; static Size picCoverFor;
-        static VideoBg video;                          // a video file (Wallpaper Engine video wallpapers): played at full quality
 
-        public static bool On { get { return Style > 0 && (Style != Picture || pic != null || video != null); } }
+        public static bool On { get { return Style > 0 && Style != Picture; } }
         public static bool InPages { get { return On && Area == 1; } }
         static float SpeedMul { get { return Speed == 0 ? .45f : Speed == 2 ? 2f : 1f; } }
         static float Power { get { return Strength == 0 ? .6f : Strength == 2 ? 1f : .85f; } }
         static int A(float a) { return Math.Max(0, Math.Min(255, (int)(a * 255))); }
 
-        // Loads a picture or animated GIF (kept in memory, so the file isn't locked). Returns an error, or null.
-        public static string LoadPicture(string path)
-        {
-            UnloadPicture();
-            if (string.IsNullOrEmpty(path)) return null;
-            try
-            {
-                var fi = new FileInfo(path);
-                if (!fi.Exists) return "The picture isn't there anymore.";
-                if (VideoBg.IsVideo(path)) { string verr; video = VideoBg.Open(path, out verr); return verr; }
-                if (fi.Length > 60L * 1024 * 1024) return "That file is too big (over 60 MB).";
-                picData = new MemoryStream(File.ReadAllBytes(path));
-                pic = Image.FromStream(picData);
-                picFrames = 1; picIndex = 0; picClock = 0; picDelays = null;
-                try { picFrames = pic.GetFrameCount(System.Drawing.Imaging.FrameDimension.Time); } catch { picFrames = 1; }
-                if (picFrames > 1)
-                {
-                    picDelays = new int[picFrames];
-                    try
-                    {
-                        var raw = pic.GetPropertyItem(0x5100).Value;   // frame delays in 1/100 s
-                        for (int i = 0; i < picFrames && i * 4 + 3 < raw.Length; i++) picDelays[i] = BitConverter.ToInt32(raw, i * 4) * 10;
-                    }
-                    catch { }
-                    for (int i = 0; i < picFrames; i++) if (picDelays[i] < 20) picDelays[i] = 100;
-                }
-                return null;
-            }
-            catch { UnloadPicture(); return "Axiontune can't open that file. Pick a GIF, PNG, JPG or BMP picture."; }
-        }
-        static void UnloadPicture()
-        {
-            if (video != null) { video.Stop(); video = null; }
-            if (pic != null) { try { pic.Dispose(); } catch { } pic = null; }
-            if (picData != null) { picData.Dispose(); picData = null; }
-            if (picCover != null) { picCover.Dispose(); picCover = null; }
-            if (picCache != null) { foreach (var b in picCache) if (b != null) b.Dispose(); picCache = null; }
-        }
-        public static bool PictureMoves { get { return video != null || (pic != null && picFrames > 1); } }
-        public static bool PictureIsVideo { get { return video != null; } }
-
         // Makes the next frame; dt = seconds since the last one (0 = just draw it again).
-        // True when the frame changed (a GIF waiting on its next frame doesn't need drawing or repainting).
         public static bool Step(Size size, double dt)
         {
             if (!On || size.Width < 8 || size.Height < 8) return false;
             t += dt * SpeedMul;
-            if (Style == Picture && video != null)
-            {
-                // a video: its own thread makes each frame window-sized at full quality; here it is only copied in
-                if (Frame == null || Frame.Size != size)
-                {
-                    if (Frame != null) Frame.Dispose();
-                    Frame = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                }
-                return video.Take(size, Power, SpeedMul, Blur, Frame);
-            }
-            if (Style == Picture && picFrames > 1 && dt > 0 && Frame != null && Frame.Size == size)
-            {
-                picClock += dt * 1000 * SpeedMul;
-                int was = picIndex;
-                while (picClock >= picDelays[picIndex]) { picClock -= picDelays[picIndex]; picIndex = (picIndex + 1) % picFrames; }
-                if (picIndex == was) return false;
-                dt = 0;   // already stepped
-            }
             if (Frame == null || Frame.Size != size)
             {
                 if (Frame != null) Frame.Dispose();
                 Frame = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             }
-            // Soft layers (galaxy, nebula, moving pictures) are drawn at about half size, then stretched up with Axiontune's
+            // Soft layers (nebula) are drawn at about half size, then stretched up with Axiontune's
             // own smooth stretch on every core (Windows' smooth stretch took 75 ms a frame; full-size drawing 80-100 ms).
-            bool softLayer = Style == 3 || (Style == Picture && picFrames > 1);
+            bool softLayer = Style == 3;
             if (softLayer)
             {
-                // moving pictures get more pixels (1600) than the soft galaxy and nebula, which look the same at 1100
-                float k = Math.Min(1f, (Style == Picture ? 1600f * (Blur == 1 ? .25f : Blur == 2 ? .1f : 1f) : Style == 3 ? 700f : 1100f) / Math.Max(size.Width, size.Height));
+                float k = Math.Min(1f, 700f / Math.Max(size.Width, size.Height));
                 var ss = new Size(Math.Max(8, (int)(size.Width * k)), Math.Max(8, (int)(size.Height * k)));
                 if (soft == null || soft.Size != ss) { if (soft != null) soft.Dispose(); soft = new Bitmap(ss.Width, ss.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb); }
                 using (var sg = Graphics.FromImage(soft))
@@ -11017,10 +10506,9 @@ namespace MouseSettingsApp
                     sg.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                     sg.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighSpeed;
                     sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-                    if (Style == 3) Nebula(sg, ss); else PictureFrame(sg, ss, dt);
+                    Nebula(sg, ss);
                 }
-                if (Style != 3 && Power < 1f) Fade(soft, Power);
-                Upscale(soft, Frame, Style == Picture ? Blur : 0);
+                Upscale(soft, Frame);
             }
             using (var g = Graphics.FromImage(Frame))
             {
@@ -11039,7 +10527,6 @@ namespace MouseSettingsApp
                     case 8: HexGrid(g, size); break;
                     case 9: Sunbeams(g, size); break;
                     case 10: Bokeh(g, size); break;
-                    case Picture: if (!softLayer) PictureFrame(g, size, dt); break;   // a still picture: full window resolution
                 }
             }
             return true;
@@ -11047,7 +10534,7 @@ namespace MouseSettingsApp
 
         // Smooth (bilinear) stretch of a small premultiplied bitmap onto a bigger one, split over the cores.
         static int[] upSrc, upDst;
-        static void Upscale(Bitmap s, Bitmap d, int blur)
+        static void Upscale(Bitmap s, Bitmap d)
         {
             int sw = s.Width, sh = s.Height, dw = d.Width, dh = d.Height;
             var fmt = System.Drawing.Imaging.PixelFormat.Format32bppPArgb;
@@ -11056,7 +10543,6 @@ namespace MouseSettingsApp
             var sd = s.LockBits(new Rectangle(0, 0, sw, sh), System.Drawing.Imaging.ImageLockMode.ReadOnly, fmt);
             try { for (int y = 0; y < sh; y++) System.Runtime.InteropServices.Marshal.Copy(sd.Scan0 + y * sd.Stride, upSrc, y * sw, sw); }
             finally { s.UnlockBits(sd); }
-            if (blur > 0) VideoBg.BoxBlur(upSrc, sw, sh, blur);
             var xs = new int[dw]; var xw = new int[dw];
             for (int x = 0; x < dw; x++)
             {
@@ -11104,22 +10590,6 @@ namespace MouseSettingsApp
             try { for (int y = 0; y < dh; y++) System.Runtime.InteropServices.Marshal.Copy(dst, y * dw, dd.Scan0 + y * dd.Stride, dw); }
             finally { d.UnlockBits(dd); }
         }        static Bitmap soft;
-
-        // Makes a (premultiplied) bitmap fainter: every channel times k. Fast on the small soft layer.
-        static void Fade(Bitmap b, float k)
-        {
-            var data = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            try
-            {
-                int n = data.Stride * b.Height;
-                var buf = new byte[n];
-                System.Runtime.InteropServices.Marshal.Copy(data.Scan0, buf, 0, n);
-                int m = (int)(k * 256);
-                for (int i = 0; i < n; i++) buf[i] = (byte)((buf[i] * m) >> 8);
-                System.Runtime.InteropServices.Marshal.Copy(buf, 0, data.Scan0, n);
-            }
-            finally { b.UnlockBits(data); }
-        }
 
         static void Stars(Graphics g, Size size, float power)
         {
@@ -11350,104 +10820,6 @@ namespace MouseSettingsApp
                     b.Color = Color.FromArgb(A(a * .13f), col); g.FillEllipse(b, x - rad, y - rad, rad * 2, rad * 2);
                     pen.Color = Color.FromArgb(A(a * .22f), Ui.Mix(col, Color.White, .3)); g.DrawEllipse(pen, x - rad, y - rad, rad * 2, rad * 2);
                 }
-        }
-
-        static void PictureFrame(Graphics g, Size size, double dt)
-        {
-            if (pic == null) return;
-            {
-                if (picFrames > 1)
-                {
-                    // animated GIF: step its frames at their own pace (times the speed setting), scaled to cover the window.
-                    // Each frame is decoded once and kept (decoding a GIF frame every time was slow).
-                    picClock += dt * 1000 * SpeedMul;
-                    while (picClock >= picDelays[picIndex]) { picClock -= picDelays[picIndex]; picIndex = (picIndex + 1) % picFrames; }
-                    if (picCache == null || picCache.Length != picFrames) picCache = new Bitmap[picFrames];
-                    var fr = picCache[picIndex];
-                    if (fr == null)
-                    {
-                        try { pic.SelectActiveFrame(System.Drawing.Imaging.FrameDimension.Time, picIndex); } catch { }
-                        // each frame is kept about 1100 px across: big GIFs made smaller, small ones (like Wallpaper Engine's
-                        // 250 px previews) enlarged once with the best smoothing, which also hides their GIF speckle
-                        float k = 1600f / Math.Max(pic.Width, pic.Height);
-                        if (k > 1f) k = Math.Min(k, 6.4f);
-                        // all frames together stay under about 160 MB
-                        k = Math.Min(k, (float)Math.Sqrt(40e6 / Math.Max(1, picFrames) / Math.Max(1.0, (double)pic.Width * pic.Height)));
-                        fr = new Bitmap(Math.Max(1, (int)(pic.Width * k)), Math.Max(1, (int)(pic.Height * k)), System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                        using (var fg = Graphics.FromImage(fr))
-                        {
-                            fg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                            fg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                            if (Math.Max(pic.Width, pic.Height) < 500)
-                            {
-                                // a small GIF's speckle (it has only 256 colors) turns into blocks when enlarged: average it away
-                                // first by shrinking a little, then enlarge smoothly
-                                using (var tmp = new Bitmap(Math.Max(1, pic.Width * 3 / 5), Math.Max(1, pic.Height * 3 / 5), System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
-                                {
-                                    using (var tg = Graphics.FromImage(tmp)) { tg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; tg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality; tg.DrawImage(pic, 0, 0, tmp.Width, tmp.Height); }
-                                    using (var ia = new System.Drawing.Imaging.ImageAttributes())
-                                    {
-                                        ia.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);   // no dark edge
-                                        fg.DrawImage(tmp, new Rectangle(0, 0, fr.Width, fr.Height), 0, 0, tmp.Width, tmp.Height, GraphicsUnit.Pixel, ia);
-                                    }
-                                }
-                            }
-                            else fg.DrawImage(pic, 0, 0, fr.Width, fr.Height);
-                        }
-                        picCache[picIndex] = fr;
-                    }
-                    g.DrawImage(fr, Cover(fr.Size, size, 1f, 0, 0), 0, 0, fr.Width, fr.Height, GraphicsUnit.Pixel);
-                    return;
-                }
-                // a still picture drifts and zooms very slowly (made window-sized once, then only moved)
-                if (picCover == null || picCoverFor != size || picCoverPower != Power || picCoverBlur != Blur)
-                {
-                    if (picCover != null) picCover.Dispose();
-                    var r = Cover(pic.Size, size, 1.12f, 0, 0);
-                    picCover = new Bitmap(r.Width, r.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                    using (var pg = Graphics.FromImage(picCover))
-                    {
-                        pg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic; pg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                        if (Blur == 0) pg.DrawImage(pic, 0, 0, r.Width, r.Height);
-                        else
-                        {
-                            // blurry: shrink it smoothly, soften, and enlarge again (done once, not every frame)
-                            float bk = Blur == 1 ? .25f : .1f;
-                            using (var small = new Bitmap(Math.Max(8, (int)(r.Width * bk)), Math.Max(8, (int)(r.Height * bk)), System.Drawing.Imaging.PixelFormat.Format32bppPArgb))
-                            {
-                                using (var sg = Graphics.FromImage(small)) { sg.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; sg.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality; sg.DrawImage(pic, 0, 0, small.Width, small.Height); }
-                                var bd = small.LockBits(new Rectangle(0, 0, small.Width, small.Height), System.Drawing.Imaging.ImageLockMode.ReadWrite, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-                                try
-                                {
-                                    var px = new int[small.Width * small.Height];
-                                    for (int y = 0; y < small.Height; y++) Marshal.Copy(bd.Scan0 + y * bd.Stride, px, y * small.Width, small.Width);
-                                    VideoBg.BoxBlur(px, small.Width, small.Height, Blur);
-                                    for (int y = 0; y < small.Height; y++) Marshal.Copy(px, y * small.Width, bd.Scan0 + y * bd.Stride, small.Width);
-                                }
-                                finally { small.UnlockBits(bd); }
-                                using (var ia = new System.Drawing.Imaging.ImageAttributes())
-                                {
-                                    ia.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);   // no dark edge
-                                    pg.DrawImage(small, new Rectangle(0, 0, r.Width, r.Height), 0, 0, small.Width, small.Height, GraphicsUnit.Pixel, ia);
-                                }
-                            }
-                        }
-                    }
-                    if (Power < 1f) Fade(picCover, Power);   // the strength, baked in once
-                    picCoverFor = size; picCoverPower = Power; picCoverBlur = Blur;
-                }
-                float ox = (picCover.Width - size.Width) * (.5f + .5f * (float)Math.Sin(t * .05)), oy = (picCover.Height - size.Height) * (.5f + .5f * (float)Math.Cos(t * .04));
-                g.DrawImage(picCover, new Rectangle(0, 0, size.Width, size.Height), ox, oy, size.Width, size.Height, GraphicsUnit.Pixel);
-            }
-        }
-        static Bitmap[] picCache;
-        static float picCoverPower; static int picCoverBlur;
-        // The rectangle that fills the whole area with the picture, keeping its shape.
-        static Rectangle Cover(Size img, Size area, float extra, float dx, float dy)
-        {
-            float s = Math.Max(area.Width / (float)Math.Max(1, img.Width), area.Height / (float)Math.Max(1, img.Height)) * extra;
-            int w = (int)Math.Ceiling(img.Width * s), h = (int)Math.Ceiling(img.Height * s);
-            return new Rectangle((area.Width - w) / 2 + (int)dx, (area.Height - h) / 2 + (int)dy, w, h);
         }
 
         // Paints this control's piece of the frame over its normal color. False when there is nothing to paint.
@@ -12139,12 +11511,14 @@ namespace MouseSettingsApp
         static int nvCount;
         static IntPtr nvDev;
         static DName nvName; static DOut nvFan, nvPower; static DOutI nvTemp, nvClock; static DUtil nvUtil; static DMem nvMem;
+#if !STORE
         static DSetFan nvSetFan; static DDefFan nvDefFan; static DOut nvNumFans;
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DReset(IntPtr h);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DOffset(IntPtr h, int offset);
         static DReset nvResetGpuClk, nvResetMemClk, nvResetApps; static DOffset nvGpcOffset, nvMemOffset;
         static DNvSet apiSet; static DNvRestore apiRestore; static DNvEnum apiEnum; static DOut apiTach;
         static bool apiTried;
+#endif
 
         static void NvStart()
         {
@@ -12157,9 +11531,11 @@ namespace MouseSettingsApp
             nvName = Fn<DName>(lib, "nvmlDeviceGetName"); nvTemp = Fn<DOutI>(lib, "nvmlDeviceGetTemperature"); nvFan = Fn<DOut>(lib, "nvmlDeviceGetFanSpeed");
             nvUtil = Fn<DUtil>(lib, "nvmlDeviceGetUtilizationRates"); nvMem = Fn<DMem>(lib, "nvmlDeviceGetMemoryInfo"); nvClock = Fn<DOutI>(lib, "nvmlDeviceGetClockInfo");
             nvPower = Fn<DOut>(lib, "nvmlDeviceGetPowerUsage");
+#if !STORE
             nvSetFan = Fn<DSetFan>(lib, "nvmlDeviceSetFanSpeed_v2"); nvDefFan = Fn<DDefFan>(lib, "nvmlDeviceSetDefaultFanSpeed_v2"); nvNumFans = Fn<DOut>(lib, "nvmlDeviceGetNumFans");
             nvResetGpuClk = Fn<DReset>(lib, "nvmlDeviceResetGpuLockedClocks"); nvResetMemClk = Fn<DReset>(lib, "nvmlDeviceResetMemoryLockedClocks"); nvResetApps = Fn<DReset>(lib, "nvmlDeviceResetApplicationsClocks");
             nvGpcOffset = Fn<DOffset>(lib, "nvmlDeviceSetGpcClkVfOffset"); nvMemOffset = Fn<DOffset>(lib, "nvmlDeviceSetMemClkVfOffset");
+#endif
             if (init == null || count == null || handle == null || nvMem == null) return;
             if (init() != 0) return;
             uint n; if (count(out n) != 0 || n == 0) return;
@@ -12176,6 +11552,7 @@ namespace MouseSettingsApp
 
         static bool NvReady() { if (nvState == 0) { try { NvStart(); } catch { nvState = -1; } } return nvState == 1; }
 
+#if !STORE   // changing fans and clocks is not in the Store version
         // NVAPI's cooler calls are looked up by number (the library's own way): a wrong or missing one just means "not supported".
         static IntPtr apiHandle;
         static bool ApiStart()
@@ -12252,6 +11629,7 @@ namespace MouseSettingsApp
             for (uint f = 0; f < fans; f++) { try { if (nvDefFan(nvDev, f) == 0) any = true; } catch { } }
             return any;
         }
+#endif
 
         // ---- AMD: ADL Overdrive5 (older Radeon cards; newer ones answer "not supported" and are left alone)
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr DAlloc(int size);
@@ -12268,7 +11646,10 @@ namespace MouseSettingsApp
         static int adlState;   // 0 not tried, 1 ready, -1 none
         static int adlAdapter;
         static DAlloc adlAlloc = delegate(int size) { return Marshal.AllocHGlobal(size); };
-        static DAdlFan adlFanGet, adlFanSet; static DAdlFanDef adlFanDef; static DAdlTemp adlTempGet; static DAdlAct adlActGet;
+        static DAdlFan adlFanGet; static DAdlTemp adlTempGet; static DAdlAct adlActGet;
+#if !STORE
+        static DAdlFan adlFanSet; static DAdlFanDef adlFanDef;
+#endif
 
         static bool AdlReady()
         {
@@ -12279,7 +11660,10 @@ namespace MouseSettingsApp
                 IntPtr lib = LoadLibrary(IntPtr.Size == 8 ? "atiadlxx.dll" : "atiadlxy.dll");
                 if (lib == IntPtr.Zero) return false;
                 var create = Fn<DAdlCreate>(lib, "ADL_Main_Control_Create"); var num = Fn<DAdlCount>(lib, "ADL_Adapter_NumberOfAdapters_Get"); var active = Fn<DAdlActive>(lib, "ADL_Adapter_Active_Get");
-                adlFanGet = Fn<DAdlFan>(lib, "ADL_Overdrive5_FanSpeed_Get"); adlFanSet = Fn<DAdlFan>(lib, "ADL_Overdrive5_FanSpeed_Set"); adlFanDef = Fn<DAdlFanDef>(lib, "ADL_Overdrive5_FanSpeedToDefault_Set");
+                adlFanGet = Fn<DAdlFan>(lib, "ADL_Overdrive5_FanSpeed_Get");
+#if !STORE
+                adlFanSet = Fn<DAdlFan>(lib, "ADL_Overdrive5_FanSpeed_Set"); adlFanDef = Fn<DAdlFanDef>(lib, "ADL_Overdrive5_FanSpeedToDefault_Set");
+#endif
                 adlTempGet = Fn<DAdlTemp>(lib, "ADL_Overdrive5_Temperature_Get"); adlActGet = Fn<DAdlAct>(lib, "ADL_Overdrive5_CurrentActivity_Get");
                 if (create == null || num == null || active == null || adlFanGet == null) return false;
                 if (create(adlAlloc, 1) != 0) return false;
@@ -12337,7 +11721,9 @@ namespace MouseSettingsApp
                         if (nvMem(nvDev, out m) == 0 && m.Total > 0) { r.MemPct = 100.0 * m.Used / m.Total; r.MemText = (m.Used / 1073741824.0).ToString("0.0") + " of " + (m.Total / 1073741824.0).ToString("0.0") + " GB"; }
                         if (nvClock != null) { if (nvClock(nvDev, 0, out v) == 0) r.CoreMhz = (int)v; if (nvClock(nvDev, 2, out v) == 0) r.MemMhz = (int)v; }
                         if (nvPower != null && nvPower(nvDev, out v) == 0) r.Watts = v / 1000.0;
+#if !STORE
                         if (apiTach != null && apiHandle != IntPtr.Zero) { try { if (apiTach(apiHandle, out v) == 0 && v > 0) r.Rpm = v; } catch { } }
+#endif
                         if (nvCount > 1) r.ControlNote = "More than one NVIDIA card found, so fan control is off (it could change the wrong one).";
                         else if (double.IsNaN(r.Fan)) r.ControlNote = "This card doesn't report a fan (some laptops and small cards have none), so there is nothing to control.";
                         else r.CanControl = true;
@@ -12363,8 +11749,10 @@ namespace MouseSettingsApp
                             var a = new Activity { Size = 40 };
                             if (adlActGet(adlAdapter, ref a) == 0) { r.CoreMhz = a.Engine / 100; r.MemMhz = a.Memory / 100; if (a.Percent >= 0 && a.Percent <= 100) r.Usage = a.Percent; }
                         }
+#if !STORE
                         r.CanControl = adlFanSet != null && adlFanDef != null;
                         if (!r.CanControl) r.ControlNote = "This AMD driver doesn't offer fan control to apps.";
+#endif
                         return r;
                     }
                 }
@@ -12411,6 +11799,13 @@ namespace MouseSettingsApp
         }
 #endif
 
+#if STORE
+        public static bool Auto(out string message) { message = ""; return true; }
+        public static bool PutBack(out string message) { message = ""; return true; }
+        public static bool SafetyCheck() { return false; }
+        public static void ReleaseOnExit() { }
+        public static void RecoverFromCrash() { }
+#else
         // Gives the fan back to the graphics driver.
         public static bool Auto(out string message)
         {
@@ -12450,6 +11845,7 @@ namespace MouseSettingsApp
             if (!double.IsNaN(t) && t >= SafeTemp) { string m; Auto(out m); return true; }
             return false;
         }
+#endif
 
         // Takes the clocks back to the card's stock: locked clocks and app clocks released, clock offsets set to 0. NVIDIA only.
         // A tool that re-applies its own overclock at startup (like MSI Afterburner) has to be reset in that tool too.
@@ -12501,10 +11897,12 @@ namespace MouseSettingsApp
             return n;
         }
 
+#if !STORE
         public static void ReleaseOnExit() { try { if (Manual) { string m; Auto(out m); } } catch { } }
 
         // A crash or a killed process can leave a fixed speed behind: the next start puts the fan back to Auto.
         public static void RecoverFromCrash() { try { if (File.Exists(FlagFile)) { string m; Auto(out m); } } catch { } }
+#endif
     }
 
     static class Store
@@ -12732,7 +12130,6 @@ namespace MouseSettingsApp
             get { return StoreBuild.On ? !GetFlag("counton") : GetFlag("countoff"); }   // Store version: off until you turn it on
             set { if (StoreBuild.On) SetFlag("counton", !value); else SetFlag("countoff", value); }
         }
-        public static bool CountedOnce { get { return GetFlag("countall"); } set { SetFlag("countall", value); } }
         // The once-per-PC counts ("pcs" and the gp- gear counters) have their own marks, so every PC is counted again once, properly.
         public static bool CountedPc { get { return GetFlag("countpc"); } set { SetFlag("countpc", value); } }
         public static string GearPcSent { get { return Opt("gearpc"); } set { SetOpt("gearpc", value); } }
@@ -12751,11 +12148,11 @@ namespace MouseSettingsApp
         static string Opt(string key) { string v; return ReadOptions().TryGetValue(key, out v) ? v.Trim() : ""; }
         static void SetOpt(string key, string value) { lock (optLock) { var d = ReadOptions(); d[key] = value ?? ""; Directory.CreateDirectory(DataDir); WriteOptions(d); } }
         // gear already counted from this PC (so each is counted once), and this PC's username with the keys to change it
-        public static string GearSent { get { return Opt("gearsent"); } set { SetOpt("gearsent", value); } }
         public static string UserName { get { return Opt("username"); } set { SetOpt("username", value); } }
         // Maker only: list names of the members who get preview builds first (comma separated).
         public static bool TestCopy { get { return Opt("testcopy") == "1"; } }
         public static string Testers { get { return Opt("testers"); } set { SetOpt("testers", value); } }
+        public static string ComHidden { get { return Opt("comhidden"); } set { SetOpt("comhidden", value); } }   // people hidden in Community on this PC (reported)
         public static string DiscordId { get { return Opt("discordid"); } set { SetOpt("discordid", value); } }
         public static string DiscordName { get { return Opt("discordname"); } set { SetOpt("discordname", value); } }
         public static string DiscordWhen { get { return Opt("discordwhen"); } set { SetOpt("discordwhen", value); } }
@@ -12852,7 +12249,7 @@ namespace MouseSettingsApp
         public static int CustomColor { get { return GetInt("customcolor"); } set { SetInt("customcolor", value); } }
         // PlayStation controller choices (0 = not set; otherwise value + 1, or RGB + 0x1000000 for the light).
         public static int LastPage { get { return GetInt("lastpage"); } set { SetInt("lastpage", value); } }
-        public static bool AutoUpdate { get { return GetInt("noautoupdate") == 0; } set { SetInt("noautoupdate", value ? 0 : 1); } }
+        public static bool AutoUpdate { get { return GetInt("noautoupdate") == 0; } }
         // Started as admin, Axiontune doesn't take where its updates come from out of the settings file (any program can
         // change that file): only the normal update place, or the test folder written down when "start as admin" was set up.
         public static string UpdateUrl
@@ -12944,17 +12341,10 @@ namespace MouseSettingsApp
         public static void MigrateBgFps() { try { if (GetInt("bgfpsmig") == 0) { SetInt("bgfpsmig", 1); if (GetInt("bgfps") == 4) SetInt("bgfps", 2); } } catch { } }
         public static int BgFps { get { int v = GetInt("bgfps"); return v == 0 ? 1 : Math.Min(3, v - 1); } set { SetInt("bgfps", value + 1); } }
         public static int BgSpeed { get { int v = GetInt("bgspeed"); return v == 0 ? 1 : v - 1; } set { SetInt("bgspeed", value + 1); } }
-        // Picture blur: 0 Clear (default), 1 Soft, 2 Blurry.
-        public static int BgBlur { get { return Math.Max(0, Math.Min(2, GetInt("bgblur"))); } set { SetInt("bgblur", value); } }
         public static int BgStrength { get { int v = GetInt("bgstrength"); return v == 0 ? 1 : v - 1; } set { SetInt("bgstrength", value + 1); } }
         public static bool BgAlways { get { return GetInt("bgalways") == 1; } set { SetInt("bgalways", value ? 1 : 0); } }
         // Background color: 0 app color, 1 Rainbow, 2 Ice, 3 Fire, 4 Toxic, 5 Mono.
         public static int BgTint { get { return Math.Max(0, Math.Min(5, GetInt("bgtint"))); } set { SetInt("bgtint", value); } }
-        public static string BgImage
-        {
-            get { string v; return ReadOptions().TryGetValue("bgimage", out v) ? v.Trim() : ""; }
-            set { lock (optLock) { var d = ReadOptions(); d["bgimage"] = value; Directory.CreateDirectory(DataDir); WriteOptions(d); } }
-        }
         // Apps tab: 0 = normal use, 1 = gaming, 2 = gaming only while a game is open. AppPicks: the apps to slow down ("" = the usual ones).
         // Browsers Axiontune has switched to gaming settings (keys, comma separated), so Normal use only undoes its own changes.
         public static string BrowserDone
@@ -17812,7 +17202,7 @@ namespace MouseSettingsApp
         Button[] dpiBtns;
         NumberBox dpiBox;
         Button dpiSetBtn;
-        string kbName, kbBrand;
+        string kbName;
         SliderRow keyDelay, keyRate;
         CheckBox chkSticky, chkFilter, chkToggleKeys;
         Button[] rateBtns;
@@ -18887,12 +18277,11 @@ namespace MouseSettingsApp
             if (named == null && kbs.Count == 0)
             {
                 kbLabel.Text = "Your keyboard: not found";
-                kbName = kbBrand = null;
+                kbName = null;
                 return;
             }
             var best = named ?? kbs[0];
             kbName = best.Product ?? best.Brand;
-            kbBrand = best.Brand;
             kbLabel.Text = "Your keyboard: " + (best.Product ?? best.Brand);
         }
 
@@ -18956,7 +18345,6 @@ namespace MouseSettingsApp
         Button ocSetup, ocUndo;
         Button[] ocBtns;
         bool ocBusy;
-        int ocSetHz;
 
 #if STORE
         void RefreshOverclock() { ocTitle.Visible = ocNow.Visible = ocInfo.Visible = false; }
@@ -18967,10 +18355,9 @@ namespace MouseSettingsApp
             ocTitle.Visible = ocNow.Visible = ocInfo.Visible = ps;
             foreach (var b in ocBtns) b.Visible = ps;
             ocSetup.Visible = ocUndo.Visible = false;   // driver setup stays tucked away; the rate buttons are all that show
-            if (!ps) { ocSetHz = 0; return; }
+            if (!ps) return;
             ocSetup.Enabled = !ocBusy; ocUndo.Enabled = !ocBusy && PsOverclock.HasBackup;
             var r = PsOverclock.Read();
-            ocSetHz = r.SetHz;
             bool ready = r.DriverInstalled && r.InstanceId != null;
             for (int i = 0; i < ocBtns.Length; i++)
             {
@@ -19230,7 +18617,6 @@ namespace MouseSettingsApp
         System.Windows.Forms.Timer calTimer;
         GameSirPad calPad;
         PsPad calPs, calPsDone;
-        ToggleSwitch calKeep;   // kept for older code paths; the save now happens after the check
         // PlayStation range calibration: edge directions reached in the current lap (16 per stick), laps done, last direction
         int[] calBins = new int[2], calLaps = new int[2], calLastBin = { -1, -1 };
         const int CalLapsNeeded = 3, CheckLapsNeeded = 2;
@@ -19324,7 +18710,6 @@ namespace MouseSettingsApp
             calSaveBtn.Visible = false;
             calSaveBtn.Click += delegate { SaveCalibration(); };
             p.Controls.Add(calStartBtn); p.Controls.Add(calCancelBtn); p.Controls.Add(calSaveBtn);
-            calKeep = new ToggleSwitch { Visible = false };
             calStepLabel = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, 182), Size = new Size(650, 26), UseMnemonic = false };
             calHelp = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 208), Size = new Size(650, 40), UseMnemonic = false,
                 Text = "Pick what to check, then click Start. Keep the controller plugged in with its cable." };
@@ -21672,7 +21057,6 @@ namespace MouseSettingsApp
             osdNote.Text = "Now change one setting with your monitor's own buttons...";
             var bounds = m.Screen.Bounds;
             var fs = osdList.Where(x => !x.Action).ToList();
-            var start = fs.ToDictionary(x => x.Code, x => x.Cur);
             ThreadPool.QueueUserWorkItem(delegate
             {
               try
@@ -22525,7 +21909,7 @@ namespace MouseSettingsApp
 
         readonly object kbLock = Rgb.KbLock;
         int[,] kbKeys;                    // key codes by [row, col]
-        int travelMinUm = 100, travelMaxUm = 3500;
+        int travelMaxUm = 3500;
 
         // --- Key response page
         SliderRow actSlider, rtPressSlider, rtReleaseSlider;
@@ -22624,7 +22008,7 @@ namespace MouseSettingsApp
                 krBusy = false;
                 if (!found) { krInfo.Text = "No GravaStar keyboard found. These settings only work with GravaStar keyboards."; return; }
                 if (keys != null) kbKeys = keys;
-                if (maxUm > minUm) { travelMinUm = minUm; travelMaxUm = maxUm; actSlider.Bar.Maximum = Math.Max(3, maxUm / 50); }
+                if (maxUm > minUm) { travelMaxUm = maxUm; actSlider.Bar.Maximum = Math.Max(3, maxUm / 50); }
                 if (act < 0) { krInfo.Text = "The keyboard didn't answer. Click \"Read from keyboard\" to try again."; return; }
                 krLoaded = true;
                 actSlider.Value = (int)Math.Round(act / 50.0);
@@ -23848,7 +23232,7 @@ namespace MouseSettingsApp
             string[] lines = text.Split('\n');
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             int total = 0, at = 0, setting = -1, setDone = -1;
-            string now = null, error = null, firstScore = null, finalScore = null, firstGw = null, finalGw = null, firstNet = null, finalNet = null;
+            string now = null, error = null, firstScore = null, firstGw = null, finalGw = null, firstNet = null, finalNet = null;
             bool stoppedEarly = false, done = false;
             var tried = new List<string[]>();
             var picked = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -23861,7 +23245,7 @@ namespace MouseSettingsApp
                 else if (f[0] == "R" && f.Length > 3) { int.TryParse(f[1], out at); now = f[2] + "\t" + f[3]; }
                 else if (f[0] == "T" && f.Length > 6) { tried.Add(f); if (firstScore == null) { firstScore = f[3]; firstGw = f[4]; firstNet = f[5]; } }
                 else if (f[0] == "B" && f.Length > 2) picked[f[1]] = f[2];
-                else if (f[0] == "F" && f.Length > 3) { finalScore = f[1]; finalGw = f[2]; finalNet = f[3]; }
+                else if (f[0] == "F" && f.Length > 3) { finalGw = f[2]; finalNet = f[3]; }
                 else if (f[0] == "S") stoppedEarly = true;
                 else if (f[0] == "D") done = true;
                 else if (f[0] == "E" && f.Length > 1) error = f[1];
@@ -25696,7 +25080,7 @@ namespace MouseSettingsApp
                 stObsDir = obs ? dir : null; stService = obs ? svc : null;
                 ShowStream();
                 // the internet test runs by itself the first time, then once a week
-                int day = Store.StreamTestDay, today = int.Parse(DateTime.Now.ToString("yyyyMMdd"));
+                int day = Store.StreamTestDay;
                 if (mayTest && (SavedSpeed() == null || day == 0) ||
                     mayTest && (DateTime.Now - DateTime.ParseExact(day.ToString(), "yyyyMMdd", null)).TotalDays >= 7) TestStreamSpeed();
             });
@@ -27408,7 +26792,9 @@ namespace MouseSettingsApp
                 winApps.Click += delegate { try { Process.Start("ms-settings:appsfeatures"); } catch { } };
                 var priv = Ui.MakeButton("Privacy policy", new Rectangle(254, 66, 240, 46), false);
                 priv.Click += delegate { try { Process.Start(new ProcessStartInfo("https://github.com/zythe27/Axiontune/blob/main/PRIVACY.md") { UseShellExecute = true }); } catch { } };
-                p.Controls.AddRange(new Control[] { winApps, priv });
+                var terms = Ui.MakeButton("Terms", new Rectangle(508, 66, 144, 46), false);
+                terms.Click += delegate { OpenPage("https://github.com/zythe27/Axiontune/blob/main/TERMS.md"); };
+                p.Controls.AddRange(new Control[] { winApps, priv, terms });
             }
 
             chkStartup = MakeToggle(p, "Start with Windows", StartupText, 128);
@@ -27620,7 +27006,7 @@ namespace MouseSettingsApp
         bool comBusy;
         CheckBox comShow, comShare; Label comShareNote; bool comShowBusy;
         Community.User comUser;
-        List<Community.Gear> comGear; Dictionary<string, long> comSets; List<Community.User> comNames;
+        List<Community.User> comNames;
 
         void BuildCommunityPage(Panel p)
         {
@@ -27631,7 +27017,11 @@ namespace MouseSettingsApp
             refresh.Click += delegate { LoadCommunity(true); };
             p.Controls.Add(refresh);
             comShow = new CheckBox { Text = "Show my setup in Community", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 46), Size = new Size(380, 28), Checked = Store.ShowSetup, UseMnemonic = false };
-            comShare = new CheckBox { Text = "Also share my DPI, polling rate, mouse speed and monitor Hz", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 112), Size = new Size(430, 28), Checked = Store.ShareSettings, UseMnemonic = false };
+            var rules = Ui.MakeButton("Community rules", new Rectangle(500, 46, 152, 28), false);
+            rules.Font = Ui.Small;
+            rules.Click += delegate { OpenPage("https://github.com/zythe27/Axiontune/blob/main/TERMS.md"); };
+            p.Controls.Add(rules);
+            comShare = new CheckBox { Text = "Also share my DPI, polling rate, speed and monitor Hz", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 112), Size = new Size(430, 28), Checked = Store.ShareSettings, UseMnemonic = false };
             comShare.CheckedChanged += delegate
             {
                 try { Store.ShareSettings = comShare.Checked; } catch { }
@@ -27682,14 +27072,12 @@ namespace MouseSettingsApp
             if (!force && (DateTime.Now - comLoaded).TotalMinutes < 5) return;
             comBusy = true;
             comNote.Text = "Loading...";
-            var comWatch = Stopwatch.StartNew(); int comReq0 = Counter.Requests;
-            bool maker = PublishScript != null;
-            List<Community.Gear> gear = null; Dictionary<string, long> sets = null; List<Community.User> names = null;
-            if (comGear == null)
+            List<Community.User> names = null;
+            if (comNames == null)
             {
                 // first time since the app started: show the last list from disk right away
                 var cached = Community.LoadCache();
-                if (cached.Count > 0) { FillCommunity(new List<Community.Gear>(), new Dictionary<string, long>(), cached); comNote.Text = "Updating..."; }
+                if (cached.Count > 0) { FillCommunity(cached); comNote.Text = "Updating..."; }
             }
             if (comShare != null && comShare.Checked) StartLogiSearch();   // read the mouse itself, like the DPI Hz page does
             long lastPartial = 0;
@@ -27700,13 +27088,11 @@ namespace MouseSettingsApp
                 {
                     long now = Environment.TickCount;
                     lock (comBody) { if (now - lastPartial < 800) return; lastPartial = now; }
-                    try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(() => { if (comBusy && comUser == null) FillCommunity(new List<Community.Gear>(), new Dictionary<string, long>(), found); })); } catch { }
+                    try { if (IsHandleCreated && !IsDisposed) BeginInvoke(new Action(() => { if (comBusy && comUser == null) FillCommunity(found); })); } catch { }
                 });
-                gear = new List<Community.Gear>(); sets = new Dictionary<string, long>();
             }, () =>
             {
                 comBusy = false;
-                try { if (File.Exists(Path.Combine(SnapRoot, "timing.on"))) File.AppendAllText(Path.Combine(SnapRoot, "community-timing.txt"), DateTime.Now.ToString("s") + " v" + Updater.Version + "  " + comWatch.ElapsedMilliseconds + " ms, " + (Counter.Requests - comReq0) + " requests, " + (names == null ? -1 : names.Count) + " shown | " + Community.LastPush + "\r\n"); } catch { }
                 if (names == null || names.Count == 0 && Counter.Read("user-n") < 0) { comNote.Text = "Couldn't reach the community list. Check your internet and press Refresh."; return; }
                 comLoaded = DateTime.Now;
                 if (comShow != null && comShow.Checked != Store.ShowSetup) { comShowBusy = true; comShow.Checked = Store.ShowSetup; comShowBusy = false; }
@@ -27714,34 +27100,27 @@ namespace MouseSettingsApp
                 try { off = Store.CountOff; } catch { }
                 UpdateShareNote();
                 comNote.Text = "Members who chose to show their setup. Press a name to see what they use." + (off ? " Turn on \"Count me\" in App to take part." : "");
-                FillCommunity(gear, sets ?? new Dictionary<string, long>(), names);
+                FillCommunity(names);
             });
         }
 
-        void FillCommunity(List<Community.Gear> gear, Dictionary<string, long> sets, List<Community.User> names)
+        void FillCommunity(List<Community.User> names)
         {
-            comGear = gear; comSets = sets; comNames = names;
+            comNames = names;
             if (comUser != null && names != null) { var still = names.FirstOrDefault(x => x.Name == comUser.Name); if (still != null) { ShowCommunityUser(still); return; } }
             comUser = null;
-            if (names == null) names = new List<Community.User>();
+            names = names == null ? new List<Community.User>() : new List<Community.User>(names);
             comBody.SuspendLayout();
             foreach (Control c in comBody.Controls.Cast<Control>().ToList()) { comBody.Controls.Remove(c); c.Dispose(); }
             int y = 0;
             Action<string> head = t => { comBody.Controls.Add(new Label { Text = t, Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, y + 8), Size = new Size(620, 26), UseMnemonic = false }); y += 38; };
             Action<string> none = t => { comBody.Controls.Add(new Label { Text = t, Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, y), Size = new Size(620, 22), UseMnemonic = false }); y += 28; };
-            Action<string, long, long> row = (name, n, max) =>
-            {
-                comBody.Controls.Add(new Label { Text = name, Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, y), Size = new Size(310, 24), UseMnemonic = false, AutoEllipsis = true });
-                int w = max <= 0 ? 4 : (int)Math.Max(4, 150 * n / max);
-                comBody.Controls.Add(new Panel { BackColor = Ui.Accent, Location = new Point(320, y + 7), Size = new Size(w, 10) });
-                comBody.Controls.Add(new Label { Text = n + (n == 1 ? " person" : " people"), Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(482, y + 1), Size = new Size(136, 22), UseMnemonic = false, AutoEllipsis = true });
-                y += 28;
-            };
+            var hiddenNames = new HashSet<string>(Store.ComHidden.Split(',').Where(x => x.Length > 0));
+            int hiddenHere = names.RemoveAll(x => hiddenNames.Contains(x.Name.ToLowerInvariant()));
             if (names != null)
             {
                 head("PEOPLE  (" + names.Count + ")");
                 if (PublishScript != null) none("Open a profile to pick who gets preview builds.");
-                var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
                 if (names.Count == 0) none("Nobody is showing their setup yet. Turn it on above to be the first.");
                 foreach (var u in names)
                 {
@@ -27753,6 +27132,13 @@ namespace MouseSettingsApp
                     comBody.Controls.Add(ub);
                     y += 40;
                 }
+            }
+            if (hiddenHere > 0)
+            {
+                var show = Ui.MakeButton("Show people you reported (" + hiddenHere + ")", new Rectangle(0, y + 6, 300, 34), false);
+                show.Click += delegate { try { Store.ComHidden = ""; } catch { } LoadCommunity(true); };
+                comBody.Controls.Add(show);
+                y += 46;
             }
             comBody.Controls.Add(new Label { Text = " ", Location = new Point(0, y + 10), Size = new Size(10, 10) });   // keeps a little room under the last row
             comBody.ResumeLayout();
@@ -27783,6 +27169,18 @@ namespace MouseSettingsApp
             applyTimer.Start();
         }
 
+        void OpenPage(string url) { try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { SetStatus("Couldn't open your browser. The page is " + url); } }
+
+        // Hides a member here right away and opens the report page, where the user can say what is wrong.
+        void ReportCommunityUser(Community.User u)
+        {
+            if (MessageBox.Show(this, "Report " + u.Name + "?\n\nThey are hidden on this PC right away. Your browser opens a public report page on GitHub (you need a GitHub account to send it).", "Report", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            try { Store.ComHidden = string.Join(",", Store.ComHidden.Split(',').Where(x => x.Length > 0).Concat(new[] { u.Name.ToLowerInvariant() }).Distinct().ToArray()); } catch { }
+            OpenPage(Community.ReportUrl(u.Name));
+            comUser = null;
+            FillCommunity(comNames);
+        }
+
         // One member's own page, laid out as a profile card: who they are, then their devices and settings in sections.
         void ShowCommunityUser(Community.User u)
         {
@@ -27790,8 +27188,14 @@ namespace MouseSettingsApp
             comBody.SuspendLayout();
             foreach (Control c in comBody.Controls.Cast<Control>().ToList()) { comBody.Controls.Remove(c); c.Dispose(); }
             var back = Ui.MakeButton("‹  Back", new Rectangle(0, 0, 110, 34), false);
-            back.Click += delegate { comUser = null; if (comGear != null) FillCommunity(comGear, comSets ?? new Dictionary<string, long>(), comNames); };
+            back.Click += delegate { comUser = null; if (comNames != null) FillCommunity(comNames); };
             comBody.Controls.Add(back);
+            if (!string.Equals(u.Name, Store.UserName, StringComparison.OrdinalIgnoreCase))
+            {
+                var report = Ui.MakeButton("Report", new Rectangle(120, 0, 110, 34), false);
+                report.Click += delegate { ReportCommunityUser(u); };
+                comBody.Controls.Add(report);
+            }
             string tn = u.Name.ToLowerInvariant();
             var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             var tcb = new CheckBox { Text = "Preview builds", Font = Ui.Small, ForeColor = Ui.BodyText, Location = new Point(490, 6), Size = new Size(130, 24), Checked = testerSet.Contains(tn) };
@@ -29225,7 +28629,6 @@ namespace MouseSettingsApp
             try { tray.ShowBalloonTip(6000, title, Updater.WhatsNew.Split('\n')[0], ToolTipIcon.Info); } catch { }
         }
 
-        Panel whatsNewBox;
 
         // ---------------- resizing: a bigger window makes everything bigger (the sidebar runs the full height)
         readonly Dictionary<Control, Rectangle> layoutBase = new Dictionary<Control, Rectangle>();   // top-level, normal size
@@ -29453,11 +28856,10 @@ namespace MouseSettingsApp
             var head = new Label { Text = title + " - what's new", Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(16, 12), Size = new Size(626, 28), UseMnemonic = false };
             var body = new Label { Text = Updater.WhatsNew, Font = Ui.Small, ForeColor = Ui.BodyText, Location = new Point(16, 46), Size = new Size(626, 146), UseMnemonic = false };
             var ok = Ui.MakeButton("Got it", new Rectangle(16, 198, 140, 38), true);
-            ok.Click += delegate { box.Visible = false; Controls.Remove(box); box.Dispose(); whatsNewBox = null; };
+            ok.Click += delegate { box.Visible = false; Controls.Remove(box); box.Dispose(); };
             box.Controls.AddRange(new Control[] { head, body, ok });
             Controls.Add(box);
             box.BringToFront();
-            whatsNewBox = box;
             ApplyLayout();
         }
 
@@ -31792,9 +31194,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.111";
+        public const string Version = "2.0.112";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "New Optimization switch: stop Windows sending crash reports after a game or app crashes.";
+        public const string WhatsNew = "Community has a Report button and rules. Optimize my PC no longer turns on Windows installing apps by itself.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -33786,7 +33188,6 @@ namespace MouseSettingsApp
         TierBadge badge;
         string Game { get { return pick.SelectedIndex <= 0 ? null : (string)pick.SelectedItem; } }
 
-        public GameAdviceForm() : this(false) { }
 
         // embedded: built into the Game settings tab, in the app's own cards; otherwise a window of its own.
         public GameAdviceForm(bool embedded)

@@ -1,6 +1,6 @@
-version=2.0.111
-notes=Monitor tab: a smaller size you decline no longer sticks, your current refresh rate always has a button, and the Display card says if everything is at its best.
-Axiontune.cs=28d75e20005103b6f0ceffabc1d89f63618308f2600e91bfbcbc7ef909f9c046
+version=2.0.112
+notes=Community has a Report button and rules. Optimize my PC no longer turns on Windows installing apps by itself.
+Axiontune.cs=aae632e19e9ddfeccfb49b6162bc1fc350a69ee3229d0f3f6edc5161a47bab79
 Axiontune.ps1=5a5bf040789393670efa3dcb9a00ae7541812b8ee51c82c0840c6907b0b1611b
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=05801b71a356f9ec52289210e04d6bdfdb764821d407855087538c7e20e14120
+Axiontune.cs.gz=34cbf03607080c10d739b1c9a215e4579855767b3f9ed2f1eef4d183e3af2c9a

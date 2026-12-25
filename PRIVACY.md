@@ -1,6 +1,6 @@
 # Axiontune Privacy Policy
 
-Last updated: 2026-12-22
+Last updated: 2026-12-25
 
 Axiontune has no server of its own. Your settings, profiles and undo information stay on your PC, in the folder %APPDATA%\Axiontune.
 
@@ -30,7 +30,9 @@ In the GitHub version, signing in while "Count me" is on also saves a short form
 ## Show my setup in Community
 Off until you turn it on. It is **public**: everyone using Axiontune can see your Discord name and the models of your mouse, keyboard, controller and monitor. Turning it on also turns on "Count me". Turning it off hides you again.
 
-From version 2.0.79 there is a second tick box under it, **"Also share my DPI, polling rate, mouse speed and monitor Hz"**. It is off until you turn it on, and it does nothing unless "Show my setup" is on too. When on, those four numbers (DPI and polling rate as you set them in Axiontune, Windows' mouse speed 1 to 20, and your first monitor's refresh rate) are public on your profile and are updated when they change. Turning either box off sets them back to 0. Turning on "Show my setup" alone shares only what is described above.
+From version 2.0.79 there is a second tick box under it, **"Also share my DPI, polling rate, speed and monitor Hz"**. It is off until you turn it on, and it does nothing unless "Show my setup" is on too. When on, those four numbers (DPI and polling rate as you set them in Axiontune, Windows' mouse speed 1 to 20, and your first monitor's refresh rate) are public on your profile and are updated when they change. Turning either box off sets them back to 0. Turning on "Show my setup" alone shares only what is described above.
+
+**Reporting someone:** the Report button on a profile hides that person on your PC and opens a report page on GitHub in your browser, with their Community name filled in. Nothing is sent until you send it there, and reports on GitHub are public.
 
 ## Your choices
 - Turn off "Count me" and nothing more is sent to the counter, except to take your name off the list. Opening the Community page still reads from it.
