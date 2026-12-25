@@ -21761,7 +21761,7 @@ namespace MouseSettingsApp
             p.Controls.Add(batteryInfo);
             vibInfo = new Label
             {
-                Text = "This is a quick motor test. The vibration strength games use is on the Settings tab.",
+                Text = "This is a quick motor test. The vibration strength games use is on the first tab.",
                 Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 376), Size = new Size(650, 44)
             };
             p.Controls.Add(vibInfo);
@@ -23408,7 +23408,7 @@ namespace MouseSettingsApp
                            (a.FasterPossible() != null ? "can do " + a.FasterPossible() + " (check the router port and cable)  ·  " : "") +
                            (!a.WiFi && a.Up && a.RxErrors > 0 || !a.WiFi && a.Up && a.TxErrors > 0 ? (Math.Max(0, a.RxErrors) + a.TxErrors) + " cable errors since it connected: try another cable  ·  "
                             : !a.WiFi && a.Up && a.RxErrors == 0 && a.RxPackets > 1000 ? "cable OK, no errors  ·  " : "") +
-                           (plan.Count == 0 ? (ok > 0 ? "all " + ok + " settings Axiontune checks are already set for gaming ✓" : "no settings Axiontune can tune on this adapter")
+                           (plan.Count == 0 ? (ok > 0 ? "all " + ok + " settings are set for gaming ✓" : "no settings Axiontune can tune on this adapter")
                                             : plan.Count + " to change, " + ok + " already right"),
                     Font = Ui.Small, ForeColor = plan.Count == 0 ? Ui.Accent : Ui.Muted, Location = new Point(0, y + 26), Size = new Size(630, a.FasterPossible() != null ? 40 : 22), UseMnemonic = false
                 });
@@ -23776,7 +23776,7 @@ namespace MouseSettingsApp
         void BuildGameSetPage(Panel p)
         {
             AddTitle(p, "Game settings");
-            var f = new GameAdviceForm(true) { Location = new Point(0, 4) };
+            var f = new GameAdviceForm(true) { Location = new Point(0, 18) };
             p.Controls.Add(f);
             f.Show();
             p.VisibleChanged += delegate { if (p.Visible) f.Begin(); };   // looks for games the first time the page opens
@@ -26264,7 +26264,7 @@ namespace MouseSettingsApp
             AddTitle(p, "GPU");
             string[] names = { "Graphics card", "Temperature", "Fan speed", "GPU use", "Video memory", "Clock speeds", "Power", "Driver crashes" };
             bool[] bars = { false, false, true, true, true, false, false, false };
-            var live = new CardPanel { Bounds = new Rectangle(0, 0, 662, 256), Title = "Live" };
+            var live = new CardPanel { Bounds = new Rectangle(0, 18, 662, 250), Title = "Live" };
             p.Controls.Add(live);
             for (int i = 0; i < 8; i++)
             {
@@ -26279,7 +26279,7 @@ namespace MouseSettingsApp
                 guVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(bars[i] ? 384 : 160, y), Size = new Size(bars[i] ? 268 : 490, 24), UseMnemonic = false, AutoEllipsis = true };
                 live.Controls.Add(guVal[i]);
             }
-            var fan = new CardPanel { Bounds = new Rectangle(0, 268, 662, 300), Title = "Fan control" };
+            var fan = new CardPanel { Bounds = new Rectangle(0, 280, 662, 300), Title = "Fan control" };
             p.Controls.Add(fan);
             guNote = new Label { Text = "Reading your graphics card...", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 34), Size = new Size(630, 42), UseMnemonic = false };
             fan.Controls.Add(guNote);
@@ -26844,7 +26844,7 @@ namespace MouseSettingsApp
         void BuildAppPage(Panel p)
         {
             AddTitle(p, "App");
-            installInfo = new Label { Location = new Point(0, 14), Size = new Size(430, 44) };
+            installInfo = new Label { Location = new Point(0, 20), Size = new Size(430, 44) };
             adminBtn = Ui.MakeButton("Stop admin prompts", new Rectangle(442, 14, 208, 40), false);
             adminBtn.Visible = false;
             adminBtn.Click += delegate { if (Store.AdminMode) AdminStartOff(); else AdminStartOn(); };
@@ -29640,7 +29640,7 @@ namespace MouseSettingsApp
 
         Label GpLabel(Control parent, string text, Rectangle r, bool bold)
         {
-            var l = new Label { Text = text, Font = bold ? Ui.Bold : Ui.Small, ForeColor = bold ? Ui.Text : Ui.Muted, Bounds = r, UseMnemonic = false, AutoEllipsis = true };
+            var l = new PlainLabel { Text = text, Font = bold ? Ui.Bold : Ui.Small, ForeColor = bold ? Ui.Text : Ui.Muted, Bounds = r, UseMnemonic = false, AutoEllipsis = true };
             parent.Controls.Add(l);
             return l;
         }
@@ -30200,17 +30200,17 @@ namespace MouseSettingsApp
             gbSwapBtn = GbChip(p, "Swap left stick and d-pad", new Rectangle(0, 420, 230, 30));
             gbLockBtn = GbChip(p, "D-pad diagonal lock", new Rectangle(238, 420, 180, 30));
 
-            gbName = new Label { Font = Ui.Bold, ForeColor = Ui.Text, Bounds = new Rectangle(0, 464, 96, 26), UseMnemonic = false, AutoEllipsis = true };
+            gbName = new PlainLabel { Font = Ui.Bold, ForeColor = Ui.Text, Bounds = new Rectangle(0, 464, 96, 26), UseMnemonic = false, AutoEllipsis = true };
             gbMapBtn = Ui.MakeButton("", new Rectangle(100, 458, 210, 30), false);
             gbMapBtn.Font = Ui.Small;
             gbMapBtn.Click += delegate { GbOpenPick(); };
-            var turboLbl = new Label { Text = "Turbo", Font = Ui.Small, ForeColor = Ui.Muted, Bounds = new Rectangle(8, 498, 150, 22), UseMnemonic = false };
-            gbTurboVal = new Label { Font = Ui.Small, ForeColor = Ui.Accent, Bounds = new Rectangle(160, 498, 142, 22), TextAlign = ContentAlignment.TopRight, UseMnemonic = false };
+            var turboLbl = new PlainLabel { Text = "Turbo", Font = Ui.Small, ForeColor = Ui.Muted, Bounds = new Rectangle(8, 498, 150, 22), UseMnemonic = false };
+            gbTurboVal = new PlainLabel { Font = Ui.Small, ForeColor = Ui.Accent, Bounds = new Rectangle(160, 498, 142, 22), TextAlign = ContentAlignment.TopRight, UseMnemonic = false };
             gbTurbo = new FlatSlider { Bounds = new Rectangle(0, 516, 310, 32), Maximum = 30, Cursor = Cursors.Hand };
             gbTurbo.ValueChanged += delegate { if (!gbFill) GbChanged(gbTurbo); };
             gbToggleBtn = GbChip(p, "Continuous trigger (press on, press off)", new Rectangle(0, 552, 310, 28));
 
-            gbMacroLbl = new Label { Text = "Macro", Font = Ui.Bold, ForeColor = Ui.Text, Bounds = new Rectangle(340, 464, 60, 26), UseMnemonic = false };
+            gbMacroLbl = new PlainLabel { Text = "Macro", Font = Ui.Bold, ForeColor = Ui.Text, Bounds = new Rectangle(340, 464, 60, 26), UseMnemonic = false };
             gbMacroBtn = GbChip(p, "Off", new Rectangle(404, 458, 54, 28));
             gbMacroMode = new Button[3];
             string[] mm = { "Press", "Hold", "Loop" };   // GameSir: single press, long press, loop
@@ -30219,7 +30219,7 @@ namespace MouseSettingsApp
             gbSteps = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Font = Ui.Small, Bounds = new Rectangle(340, 492, 322, 60), BackColor = Ui.Input, ForeColor = Ui.Text };
             gbSteps.TextChanged += delegate { if (!gbFill) GbChanged(gbSteps); };
             gbStepsFrame = Ui.Framed(gbSteps);
-            gbMacroHint = new Label { Text = GbHint, Font = Ui.Small, ForeColor = Ui.Muted, Bounds = new Rectangle(340, 554, 236, 26), UseMnemonic = false, AutoEllipsis = true };
+            gbMacroHint = new PlainLabel { Text = GbHint, Font = Ui.Small, ForeColor = Ui.Muted, Bounds = new Rectangle(340, 554, 236, 26), UseMnemonic = false, AutoEllipsis = true };
             p.Controls.AddRange(new Control[] { gbName, gbMapBtn, turboLbl, gbTurboVal, gbTurbo, gbMacroLbl, gbStepsFrame, gbMacroHint });
             gbDetail.AddRange(gbMacroMode);
             gbDetail.Add(gbClearBtn);
@@ -31275,9 +31275,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.116";
+        public const string Version = "2.0.117";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Optimization: new switch to stop Windows keeping an activity history of the apps and games you open.";
+        public const string WhatsNew = "Layout fixes: the tab row no longer covers the top of GPU and Game settings, and controller text stays readable while it loads.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -33277,7 +33277,7 @@ namespace MouseSettingsApp
             if (embedded)
             {
                 TopLevel = false; FormBorderStyle = FormBorderStyle.None;
-                ClientSize = new Size(662, 576);
+                ClientSize = new Size(662, 562);
                 // Your PC: the parts, and a badge for how strong it is
                 var pc = new CardPanel { Bounds = new Rectangle(0, 0, 662, 104), Title = "Your PC" };
                 badge = new TierBadge { Bounds = new Rectangle(500, 8, 148, 26), Text = "Checking...", Color = Ui.Muted };
@@ -33288,7 +33288,7 @@ namespace MouseSettingsApp
                 undo = Ui.MakeButton("Put back all", new Rectangle(218, 114, 130, 46), false);
                 note = new Label { Location = new Point(0, 164), Size = new Size(662, 22), Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false, AutoEllipsis = true };
                 // Your games: a tile for each, with what Axiontune can do for it
-                var gc = new CardPanel { Bounds = new Rectangle(0, 190, 662, 386), Title = "Your games" };
+                var gc = new CardPanel { Bounds = new Rectangle(0, 190, 662, 372), Title = "Your games" };
                 list = new GameList { Bounds = new Rectangle(12, 38, 638, 214) };
                 list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : 0) : GameAdvisor.HasBackup(path) ? 2 : 1; };
                 list.Picked += i => { if (i + 1 < pick.Items.Count) pick.SelectedIndex = i + 1; };
@@ -33298,7 +33298,7 @@ namespace MouseSettingsApp
                 findBtn.Click += delegate { if (scanning) return; findBtn.Enabled = false; findBtn.Text = "Looking..."; note.Text = "Looking in every launcher and game folder..."; Reload(true); };
                 list.Height = list.HeightForRows(3);
                 text.Top = list.Bottom + 8;
-                text.Height = Math.Max(3, (386 - 12 - text.Top - 16) / text.Font.Height) * text.Font.Height + 16;   // whole lines only: no half-cut line at the bottom
+                text.Height = Math.Max(3, (372 - 12 - text.Top - 16) / text.Font.Height) * text.Font.Height + 16;   // whole lines only: no half-cut line at the bottom
                 gc.Controls.AddRange(new Control[] { list, Ui.Framed(text) });
                 copy = null;
                 Controls.AddRange(new Control[] { pc, apply, undo, findBtn, note, gc });
