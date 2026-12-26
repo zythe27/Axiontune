@@ -8912,9 +8912,7 @@ namespace MouseSettingsApp
         // Extra DualSense buttons: 0x01 PS, 0x02 touchpad, 0x04 mic mute, Edge only: 0x10 left Fn, 0x20 right Fn, 0x40 left back, 0x80 right back
         public volatile int Extra;
 
-        // Live output state (sent together in one report).
-        public Color Light = Color.FromArgb(0, 0, 64);
-        public bool LightSet;
+        // Live output state (sent together in one report). The light bar is not in it: the Lights part plays that (SendLight).
         public int PlayerLeds = -1, MicLed = -1, Trigger = -1;
         public byte RumbleL, RumbleR;
         bool fadeReleased;
@@ -9171,16 +9169,14 @@ namespace MouseSettingsApp
                     Array.Copy(TriggerEffect(Trigger), 0, b, 22, 11);
                 }
                 if (MicLed >= 0) { b[2] |= 0x01; b[9] = (byte)MicLed; }
-                if (LightSet) { b[2] |= 0x04; b[45] = Light.R; b[46] = Light.G; b[47] = Light.B; }
                 if (PlayerLeds >= 0) { b[2] |= 0x10; b[44] = PlayerBits[Math.Min(5, PlayerLeds)]; }
                 if (!fadeReleased) { b[39] |= 0x02; b[42] = 0x02; fadeReleased = true; }
             }
             else
             {
                 if (!Usb) return false;
-                b[0] = 0x05; b[1] = (byte)(LightSet ? 0x03 : 0x01); b[2] = 0x04;
+                b[0] = 0x05; b[1] = 0x01; b[2] = 0x04;
                 b[4] = RumbleR; b[5] = RumbleL;
-                if (LightSet) { b[6] = Light.R; b[7] = Light.G; b[8] = Light.B; }
             }
             try
             {
@@ -17450,7 +17446,8 @@ namespace MouseSettingsApp
             navButtons[4].Sub = "Network adapters"; navButtons[6].Sub = AppModeText();
             LoadNetwork();       // fills in the Network entry in the sidebar
             if (startGroup > 0) SelectPage(PageForGroup(startGroup - 1));
-            else SelectPage(lastPage >= 0 && lastPage < pages.Length && PageAvailable(lastPage) ? lastPage : FirstShownPage());
+            else SelectPage(lastPage >= 0 && lastPage < pages.Length && PageAvailable(lastPage) ? lastPage :
+                             (lastPage >= PageCt && lastPage <= PagePs || lastPage == PageSticks || lastPage == PagePadRgb || lastPage == PageGs || lastPage == PageGsBtns || lastPage == PageBtns) && !GroupHidden(2) ? PageForGroup(2) : FirstShownPage());   // a controller tab that is part of another one now
             CheckDevicesSoon();
             StartLogiSearch();
             SetStatus(Store.IsRunningInstalled || Installer.IsInstalled
@@ -17578,8 +17575,8 @@ namespace MouseSettingsApp
         }
 
         // Sidebar groups: pages in each group are reached with the tabs along the top.
-        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 45, 16, 22, 19, 37, 14, 21, 17, 18, 15 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new[] { 48 }, new[] { 13, 39, 40, 26 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
-        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", "Vibration", "Settings", "Polling test", "Calibrate", "Settings", "Key test", "Buttons", "Sticks", "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", "Lights", "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Controller", "Buttons", "Game settings", "Your PC", "Community", "GPU" };
+        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 19, 45, 21, 14 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new[] { 48 }, new[] { 13, 39, 40, 26 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // 2.0.124: the controller has three tabs, Setup, Buttons and Test (pages 15-18, 22 and 37 became parts of them)   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
+        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", null, null, null, null, "Setup", "Key test", "Buttons", null, "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", null, "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Setup", "Buttons", "Game settings", "Your PC", "Community", "GPU" };
         readonly int[] groupLast = { 0, 6, 44, 23, 27, 28, 32, 47, 46, 48, 13 };
         static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9", "\uE716", "\uE950" };
         Panel tabBar;
@@ -17595,15 +17592,10 @@ namespace MouseSettingsApp
             if (GroupHidden(GroupOf(page))) return false;            // its section is hidden on the Layout tab
             if (devs == null) return true;
             if (page == PageKr || page == PageKt || page == PageKl) return devs.KeyboardGrava;
-            // GameSir pads: everything is on the Controller page now, laid out like GameSir Connect.
-            if (page == PageGs || page == PageGsBtns) return devs.PadTarantula && !devs.PadSony;
-            if (page == PageBtns && devs.PadTarantula && !devs.PadSony) return false;
-            if (page == PageCs || page == PageSticks) return false;
-            if (page == PagePadRgb && devs.PadTarantula && !devs.PadSony) return false;
-            if (page == PagePs) return devs.PadSony;
-            if (page == PageCal) return devs.PadTarantula || devs.PadSony || devs.PadXInput || devs.PadSwitch;   // others get the check
-            if (page == PageVib) return devs.PadXInput || devs.PadSony || devs.PadSwitch;
-            if (page == PagePt) return devs.PadXInput || devs.PadOther;
+            // GameSir pads have their own Setup and Buttons pages, laid out like GameSir Connect. Test is the same for every controller.
+            bool gameSir = devs.PadTarantula && !devs.PadSony;
+            if (page == PageGs || page == PageGsBtns) return gameSir;
+            if (page == PagePs || page == PageBtns) return !gameSir;
             return true;
         }
 
@@ -17655,9 +17647,10 @@ namespace MouseSettingsApp
                 else if (d.Mouse != old.Mouse) SetStatus(d.Mouse != null ? "Mouse found: " + d.Mouse : "Mouse disconnected.");
             }
             if (curPage < 0) return;
-            if (curPage == PageCal) UpdateCalChips();
+            if (curPage == PageCt) { UpdateCalChips(); StackPadTest(); }
             // Buttons tab opened before the controller was found (or it changed): read it now
             if (curPage == PageBtns && (old == null || old.Controller != d.Controller || old.PadGameSir != d.PadGameSir)) RefreshButtonsPage();
+            if (curPage == PagePs) RefreshPadSetup();
             if (!PageAvailable(curPage)) SelectPage(PageForGroup(GroupOf(curPage)));
             else UpdateTabBar(curPage);
         }
@@ -17793,15 +17786,12 @@ namespace MouseSettingsApp
             BuildKeyResponsePage(pages[PageKr]);
             BuildTravelPage(pages[PageKt]);
             BuildLightsPage(pages[PageKl]);
-            BuildControllerPage(pages[PageCt]);
-            BuildVibrationPage(pages[PageVib]);
+            BuildPadTest(pages[PageCt]);
             BuildPadSettingsPage(pages[PageCs]);
             BuildSticksPage(pages[PageSticks]);
-            BuildPollTestPage(pages[PagePt]);
-            BuildCalibratePage(pages[PageCal]);
-            BuildPsSettingsPage(pages[PagePs]);
             BuildKeyTestPage(pages[PageKeys]);
             BuildButtonsPage(pages[PageBtns]);
+            BuildPadSetup(pages[PagePs]);
             BuildMorePage(pages[0], pages[1], pages[2]);   // the old More tab's settings, spread over Pointer, Clicking and Scrolling
             TravelGrid.NameOf = KeyName;
             BuildAppPage(pages[PageApp]);
@@ -17826,7 +17816,6 @@ namespace MouseSettingsApp
             BuildGameSetPage(pages[PageGameSet]);
             BuildRgbPage(pages[PageMouseRgb], 0);
             BuildRgbPage(pages[PageKbRgb], 1);
-            BuildRgbPage(pages[PagePadRgb], 2);
             BuildMonitorPage(pages[PageMon]);
             BuildMonitorTestPage(pages[PageMonTest]);
             BuildMonitorOsdPage(pages[PageMonOsd]);
@@ -17854,6 +17843,111 @@ namespace MouseSettingsApp
                 }
                 HookScrollRepaint(c);
             }
+        }
+
+        // ---------------- Controller tabs. Setup: everything you set once. Test: everything you check. Each is one scrolling
+        // page of parts under each other; a part only shows (and only takes room) when the connected controller has it.
+        class PadPart { public Panel Box; public Label Head; public Panel Line; public Func<int> Tall; }   // Tall: its height now, 0 = not for this controller
+        readonly List<PadPart> padTest = new List<PadPart>(), padSetup = new List<PadPart>();
+
+        Panel AddPadPart(Panel page, List<PadPart> list, string title, Func<int> tall)
+        {
+            var part = new PadPart { Box = new Panel { Bounds = new Rectangle(0, 0, 640, 100), Visible = false }, Tall = tall };
+            if (title != null)
+            {
+                part.Head = new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, 10), Size = new Size(320, 26), UseMnemonic = false };
+                part.Box.Controls.Add(part.Head);
+            }
+            if (list.Count > 0)
+            {
+                part.Line = new Panel { Bounds = new Rectangle(0, 0, 640, 1), BackColor = Ui.Border };
+                part.Box.Controls.Add(part.Line);
+            }
+            list.Add(part);
+            page.Controls.Add(part.Box);
+            return part.Box;
+        }
+
+        // Nothing in a part is wider than the part (the page's scroll bar sits beside it).
+        static void FitPadParts(List<PadPart> list)
+        {
+            foreach (var part in list)
+                foreach (Control c in part.Box.Controls) if (c.Right > 640 && !(c is ScrollableControl)) c.Width = 640 - c.Left;
+        }
+
+        void StackPadParts(Panel page, List<PadPart> list)
+        {
+            if (list.Count == 0 || exiting || page.IsDisposed) return;
+            var at = page.AutoScrollPosition;
+            page.SuspendLayout();
+            page.AutoScrollPosition = new Point(0, 0);
+            int y = 10;
+            bool first = true;
+            foreach (var part in list)
+            {
+                int h = part.Tall();
+                part.Box.Visible = h > 0;
+                if (h <= 0) { PlacePadPart(page, part.Box, 0, 10); continue; }
+                if (part.Line != null) part.Line.Visible = !first;
+                PlacePadPart(page, part.Box, y, h);
+                y += h + 14;
+                first = false;
+            }
+            page.ResumeLayout();
+            page.AutoScrollPosition = new Point(-at.X, -at.Y);
+        }
+        // In normal-size places times what Windows scaling made of the page (its own remembered size tells).
+        float PadScale() { Rectangle b; var page = pages[PageCt]; return (layoutBase.TryGetValue(page, out b) ? b.Width : page.Width) / 662f; }
+        void PlacePadPart(Panel page, Panel box, int y, int h)
+        {
+            float k = PadScale();
+            var r = new Rectangle(0, (int)Math.Round(y * k), (int)Math.Round(640 * k), (int)Math.Round(h * k));
+            if (baseClient.IsEmpty) box.Bounds = r; else Place(box, r);
+        }
+        void StackPadTest() { StackPadParts(pages[PageCt], padTest); }
+        void StackPadSetup() { StackPadParts(pages[PagePs], padSetup); }
+
+        void BuildPadTest(Panel page)
+        {
+            BuildControllerPage(AddPadPart(page, padTest, "Live view and stick drift", () => 580));
+            BuildCalibratePage(AddPadPart(page, padTest, "Calibrate", () => !PadCanCalibrate() ? 0 : calStep > 0 || calShown ? 562 : 282));
+            BuildPollTestPage(AddPadPart(page, padTest, "Polling rate test", () => devs == null || devs.PadXInput || devs.PadOther ? 432 : 0));
+            BuildVibrationPage(AddPadPart(page, padTest, "Vibration test", () => devs == null || devs.PadXInput || devs.PadSony || devs.PadSwitch ? 380 : 0));
+            FitPadParts(padTest);
+            StackPadTest();
+        }
+
+        bool PadCanCalibrate() { return devs == null || devs.PadTarantula || devs.PadSony || devs.PadXInput || devs.PadSwitch; }
+
+        void BuildPadSetup(Panel page)
+        {
+            var top = AddPadPart(page, padSetup, null, () => 56);
+            psInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 10), Size = new Size(640, 44), UseMnemonic = false };
+            top.Controls.Add(psInfo);
+            BuildEdgeSticks(AddPadPart(page, padSetup, "Sticks and triggers", () => btnIsEdge && devs != null && devs.PadSony ? 626 : 0));
+            BuildPadRate(AddPadPart(page, padSetup, "Polling rate", () => devs == null || !devs.PadSony ? 0 : StoreBuild.On ? 86 : 196));
+            BuildPsSettings(AddPadPart(page, padSetup, "Trigger resistance and small lights", () => psLive != null && psLive.IsDualSense && devs != null && devs.PadSony ? 330 : 0));
+            BuildRgbPage(AddPadPart(page, padSetup, "Lights", () => RgbOfKind(2).Count > 0 ? 522 : devs != null && devs.PadSony ? 92 : 0), 2);
+            BuildSwitchLights(AddPadPart(page, padSetup, "Switch controller lights", () => swLive != null ? 92 : 0));
+            FitPadParts(padSetup);
+            StackPadSetup();
+        }
+
+        // Setup was opened, or the controller changed: fill in what this controller has.
+        void RefreshPadSetup()
+        {
+            RefreshPsPage();
+            RefreshOverclock();
+            RefreshSwitchLights();
+            if (devs != null && devs.PadSony) RefreshButtonsPage();
+            StackPadSetup();
+        }
+
+        // Going to another profile (or reading this one again) would drop changes that aren't saved: ask first.
+        void AskDropChanges(bool changed, Action go)
+        {
+            if (!changed) { go(); return; }
+            ShowConfirmBox("You have changes that aren't saved in the controller. Drop them?", "", "Drop them", go);
         }
 
         // ---------------- Mouse hardware page (polling rate + DPI stored in the mouse)
@@ -18483,23 +18577,26 @@ namespace MouseSettingsApp
                 Text = "Each bar is a tenth of a second. The line is the rate that's set. Moving slowly gives lower numbers, because some controllers only send readings when something changes.",
                 Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 390), Size = new Size(650, 40)
             });
+        }
 
-            ocTitle = new Label { Text = "Polling rate", Font = Ui.Bold, Location = new Point(0, 436), Size = new Size(300, 26) };
-            ocNow = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(342, 436), Size = new Size(300, 26), TextAlign = ContentAlignment.TopRight, UseMnemonic = false };
-            p.Controls.Add(ocTitle); p.Controls.Add(ocNow);
+        // ---------------- PlayStation polling rate (through the hidusbf overclock driver), on the Setup tab
+        void BuildPadRate(Panel p)
+        {
+            ocNow = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(340, 10), Size = new Size(300, 26), TextAlign = ContentAlignment.TopRight, UseMnemonic = false };
+            p.Controls.Add(ocNow);
             ocBtns = new Button[PsOverclock.Rates.Length];
             for (int i = 0; i < ocBtns.Length; i++)
             {
                 int hz = PsOverclock.Rates[i];
-                var b = Ui.MakeButton(hz == 1000 ? "1K Hz (Sony)" : (hz / 1000) + "K Hz", new Rectangle(i * 162, 466, 154, 42), false);
+                var b = Ui.MakeButton(hz == 1000 ? "1K Hz (Sony)" : (hz / 1000) + "K Hz", new Rectangle(i * 162, 42, 154, 42), false);
                 b.Click += delegate { SetOverclock(hz); };
                 ocBtns[i] = b;
                 p.Controls.Add(b);
             }
-            ocInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 514), Size = new Size(650, 62), UseMnemonic = false };
+            ocInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 90), Size = new Size(640, 62), UseMnemonic = false };
             p.Controls.Add(ocInfo);
-            ocSetup = Ui.MakeButton(StoreBuild.On ? "" : "Set up faster polling", new Rectangle(0, 582, 230, 38), false);
-            ocUndo = Ui.MakeButton("Undo (back to 1K Hz)", new Rectangle(240, 582, 230, 38), false);
+            ocSetup = Ui.MakeButton(StoreBuild.On ? "" : "Set up faster polling", new Rectangle(0, 42, 230, 38), false);
+            ocUndo = Ui.MakeButton("Undo (back to 1K Hz)", new Rectangle(240, 42, 230, 38), false);
 #if STORE
             ocSetup.Visible = ocUndo.Visible = false;
 #else
@@ -18507,21 +18604,24 @@ namespace MouseSettingsApp
             ocUndo.Click += delegate { UndoPollingDriver(); };
 #endif
             p.Controls.Add(ocSetup); p.Controls.Add(ocUndo);
+            psRate = new Label { Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(0, StoreBuild.On ? 40 : 152), Size = new Size(640, 42), UseMnemonic = false };
+            p.Controls.Add(psRate);
+            psRateTimer = new System.Windows.Forms.Timer { Interval = 1000 };
+            psRateTimer.Tick += delegate { UpdatePsRate(); };
         }
 
-        // ---------------- PlayStation polling rate (through the hidusbf overclock driver)
-        Label ocTitle, ocNow, ocInfo;
+        Label ocNow, ocInfo;
         Button ocSetup, ocUndo;
         Button[] ocBtns;
         bool ocBusy;
 
 #if STORE
-        void RefreshOverclock() { ocTitle.Visible = ocNow.Visible = ocInfo.Visible = false; }
+        void RefreshOverclock() { ocNow.Visible = ocInfo.Visible = false; foreach (var b in ocBtns) b.Visible = false; }
 #else
         void RefreshOverclock()
         {
             bool ps = devs != null && devs.PadSony;
-            ocTitle.Visible = ocNow.Visible = ocInfo.Visible = ps;
+            ocNow.Visible = ocInfo.Visible = ps;
             foreach (var b in ocBtns) b.Visible = ps;
             ocSetup.Visible = ocUndo.Visible = false;   // driver setup stays tucked away; the rate buttons are all that show
             if (!ps) return;
@@ -18610,7 +18710,7 @@ namespace MouseSettingsApp
                     {
                         try { Store.PsRate = hz; } catch { }
                         bool plugged = PsOverclock.Read().InstanceId != null;
-                        SetStatus(plugged ? "Overclock driver set up and " + hz + " Hz set. Run the test to check it." : "Overclock driver set up. Plug in your controller with its USB cable and pick the rate again.");
+                        SetStatus(plugged ? "Overclock driver set up and " + hz + " Hz set. Run the polling rate test on the Test tab to check it." : "Overclock driver set up. Plug in your controller with its USB cable and pick the rate again.");
                         CheckDevicesSoon();
                     }
                 });
@@ -18644,7 +18744,7 @@ namespace MouseSettingsApp
                 ocBusy = false;
                 RefreshOverclock();
                 if (err != null) { ocInfo.Text = err; SetStatus("Polling rate not changed: " + err); }
-                else { try { Store.PsRate = hz; } catch { } SetStatus("Controller polling rate set to " + hz + " Hz and saved. Run the test to check it."); CheckDevicesSoon(); }
+                else { try { Store.PsRate = hz; } catch { } SetStatus("Controller polling rate set to " + hz + " Hz and saved. Run the polling rate test on the Test tab to check it."); CheckDevicesSoon(); }
             });
         }
 
@@ -18790,7 +18890,7 @@ namespace MouseSettingsApp
         int[] calBins = new int[2], calLaps = new int[2], calLastBin = { -1, -1 };
         const int CalLapsNeeded = 3, CheckLapsNeeded = 2;
         bool calEdge;        // DualSense Edge: its stick calibration can't be stored (it lives in the stick modules)
-        bool calBusy;
+        bool calBusy, calShown;   // calShown: the result table is up
         int calStep, calMask, calPassed;
         int calHw;           // 0 check only, 1 GameSir, 2 PlayStation
         DateTime calStepStarted, calLastBeat;
@@ -18890,9 +18990,9 @@ namespace MouseSettingsApp
                 calChips[i] = new Label { Font = Ui.Small, Location = new Point(i * 162, 250), Size = new Size(156, 26), UseMnemonic = false, Text = names[i] };
                 p.Controls.Add(calChips[i]);
             }
-            calView = new PadView { Bounds = new Rectangle(0, 282, 642, 270) };
+            calView = new PadView { Bounds = new Rectangle(0, 282, 640, 270) };
             p.Controls.Add(calView);
-            calTable = new CalTable { Bounds = new Rectangle(0, 282, 642, 276), Visible = false };
+            calTable = new CalTable { Bounds = new Rectangle(0, 282, 640, 276), Visible = false };
             p.Controls.Add(calTable);
             calTimer = new System.Windows.Forms.Timer { Interval = 100 };
             calTimer.Tick += delegate { CalibrationTick(); };
@@ -18920,11 +19020,21 @@ namespace MouseSettingsApp
             for (int i = 0; i < 4; i++)
             {
                 bool skip = checkOnly && (i == 1 || i == 2);
-                bool done = now > i || (calStep == 0 && calTable != null && calTable.Visible && !skip);
+                bool done = now > i || (calStep == 0 && calShown && !skip);
                 calChips[i].Text = (skip ? "–  " : done ? "✔  " : i == now ? "▶  " : "○  ") + names[i].Substring(3);
                 calChips[i].ForeColor = skip ? Ui.Muted : done ? Color.FromArgb(60, 170, 70) : i == now ? Ui.Accent : Ui.Text;
                 calChips[i].Font = i == now ? Ui.Bold : Ui.Small;
             }
+        }
+
+        void CalShow(bool table) { calShown = table; calView.Visible = !table; calTable.Visible = table; }
+
+        // Brings the whole Calibrate part into view: it just grew to show the sticks or the results.
+        void ShowCalPart()
+        {
+            var page = pages[PageCt];
+            var box = calView.Parent;
+            page.AutoScrollPosition = new Point(0, Math.Max(0, box.Top - page.AutoScrollPosition.Y));
         }
 
         void StartCalibration()
@@ -18949,11 +19059,13 @@ namespace MouseSettingsApp
                 try { calPad.HeartBeat(); } catch { }
             }
             calBefore = calAfter = null;
-            calTable.Visible = false; calView.Visible = true;
+            CalShow(false);
             calSaveBtn.Visible = false;
             calPassed = 0;
             calStartBtn.Enabled = false; calCancelBtn.Enabled = true;
             BeginCheck(10);
+            StackPadTest();
+            ShowCalPart();
         }
 
         // A check: hands off for 3 seconds (step 10 / 20), then round the edges and the triggers down (11 / 21).
@@ -19256,10 +19368,11 @@ namespace MouseSettingsApp
                 }
                 try { Store.AddDrift(devs != null ? devs.Controller : null, calAfter.Drift[0], calAfter.Drift[1]); } catch { }
             }
-            calView.Visible = false;
-            calTable.Visible = true;
+            CalShow(true);
             calTable.Invalidate();
             UpdateCalChips();
+            StackPadTest();
+            ShowCalPart();
         }
 
         void SaveCalibration()
@@ -19290,6 +19403,7 @@ namespace MouseSettingsApp
             calStartBtn.Enabled = true; calCancelBtn.Enabled = false;
             calStartBtn.Text = "Start again";
             UpdateCalChips();
+            StackPadTest();
         }
 
         void CancelCalibration(bool show)
@@ -19303,11 +19417,11 @@ namespace MouseSettingsApp
                 bool started = hwStarted || calBusy;
                 if (calPs != null && calStep >= 2 && calStep < 10) ThreadPool.QueueUserWorkItem(delegate { try { pad.RangeEnd(); } catch { } });
                 calPsDone = null;
-                calView.Visible = true; calTable.Visible = false;
+                CalShow(false);
                 EndCalibration(show ? "Calibration cancelled" : "", started ? "Nothing was saved. Unplug the controller and plug it back in to undo the part that ran." : "Nothing was changed.");
                 return;
             }
-            calView.Visible = true; calTable.Visible = false;
+            CalShow(false);
             EndCalibration(show ? "Calibration cancelled" : "", show ? (calStep >= 20 ? "The calibration was saved; only the second check was skipped." : "Nothing was changed.") : "Pick what to check, then click Start.");
         }
 
@@ -19905,11 +20019,8 @@ namespace MouseSettingsApp
         // ---------------- PlayStation controllers (DualSense, DualSense Edge, DualShock 4)
 
         PsPad psLive;
-        ColorWheel psWheel;
-        BrightBar psBar;
-        Label psInfo, psLightText, psNote;
+        Label psInfo;
         Button[] psLedBtns, psMicBtns, psTrigBtns;
-        Label psLedLabel, psMicLabel, psTrigLabel;
         string psFirmware;
         Label psRate;
         System.Windows.Forms.Timer psRateTimer;
@@ -19929,9 +20040,9 @@ namespace MouseSettingsApp
             {
                 double hz = (pk - psLastPacket) / secs;
                 int shown = hz > 7000 ? 8000 : hz > 3500 ? 4000 : hz > 1800 ? 2000 : hz > 900 ? 1000 : hz > 450 ? 500 : hz > 200 ? 250 : (int)Math.Round(hz);
-                psRate.Text = "Polling rate: " + shown + " Hz (measured " + hz.ToString("N0") + "/s)" +
+                psRate.Text = "Right now: " + shown + " Hz (measured " + hz.ToString("N0") + "/s)" +
                     (psLive.Usb && shown > 1000 ? "\nRunning faster than Sony's normal 1000 Hz (overclocked by a driver)."
-                     : psLive.Usb && shown == 1000 ? "\nSony's normal rate. The controller has no setting to change it."
+                     : psLive.Usb && shown == 1000 ? "\nSony's normal rate."
                      : psLive.Usb ? "\nPlug it straight into the PC (no hub) for the full 1000 Hz."
                      : "\nPlug in the USB cable to get 1000 Hz. Bluetooth is slower.");
             }
@@ -19942,46 +20053,19 @@ namespace MouseSettingsApp
         static readonly string[] PsMicNames = { "Off", "On", "Pulse" };
         static readonly string[] PsTrigNames = { "Off", "Light", "Medium", "Strong" };
 
-        void BuildPsSettingsPage(Panel p)
+        void BuildPsSettings(Panel p)
         {
-            AddTitle(p, "Controller settings");
-            psInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 38), Size = new Size(650, 22), UseMnemonic = false };
-            p.Controls.Add(psInfo);
-            psRate = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, 542), Size = new Size(650, 40), UseMnemonic = false };
-            p.Controls.Add(psRate);
-            psRateTimer = new System.Windows.Forms.Timer { Interval = 1000 };
-            psRateTimer.Tick += delegate { UpdatePsRate(); };
-
-            p.Controls.Add(new Label { Text = "Light bar color", Font = Ui.Bold, Location = new Point(0, 68), Size = new Size(300, 26) });
-            psWheel = new ColorWheel { Bounds = new Rectangle(0, 96, 116, 116) };
-            psBar = new BrightBar { Wheel = psWheel, Bounds = new Rectangle(132, 118, 380, 30) };
-            psLightText = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(140, 156), Size = new Size(500, 26), UseMnemonic = false,
-                Text = "Drag on the wheel to pick the light color" };
-            psWheel.Changing += delegate { psBar.Invalidate(); PsPreviewLight(); };
-            psBar.Changing += delegate { PsPreviewLight(); };
-            psWheel.Picked += delegate { PsSaveLight(); };
-            psBar.Picked += delegate { PsSaveLight(); };
-            var off = Ui.MakeButton("Light off", new Rectangle(520, 116, 122, 34), false);
-            off.Click += delegate { PsSetLight(Color.Black, true); psLightText.Text = "Light bar off"; };
-            p.Controls.AddRange(new Control[] { psWheel, psBar, psLightText, off });
-
-            psLedLabel = new Label { Text = "Player lights", Font = Ui.Bold, Location = new Point(0, 226), Size = new Size(300, 26) };
-            p.Controls.Add(psLedLabel);
-            psLedBtns = PsButtons(p, PsLedNames, 254, 102, i => { psLive_Set(1, i); });
-            psMicLabel = new Label { Text = "Mic light", Font = Ui.Bold, Location = new Point(0, 304), Size = new Size(300, 26) };
-            p.Controls.Add(psMicLabel);
-            psMicBtns = PsButtons(p, PsMicNames, 332, 150, i => { psLive_Set(2, i); });
-            psTrigLabel = new Label { Text = "Trigger resistance (adaptive triggers)", Font = Ui.Bold, Location = new Point(0, 382), Size = new Size(400, 26) };
-            p.Controls.Add(psTrigLabel);
-            psTrigBtns = PsButtons(p, PsTrigNames, 410, 150, i => { psLive_Set(3, i); });
-
-            psNote = new Label
+            p.Controls.Add(new Label { Text = "Trigger resistance (adaptive triggers)", Font = Ui.Bold, Location = new Point(0, 40), Size = new Size(400, 26) });
+            psTrigBtns = PsButtons(p, PsTrigNames, 68, 150, i => { psLive_Set(3, i); });
+            p.Controls.Add(new Label { Text = "Player lights", Font = Ui.Bold, Location = new Point(0, 118), Size = new Size(300, 26) });
+            psLedBtns = PsButtons(p, PsLedNames, 146, 101, i => { psLive_Set(1, i); });
+            p.Controls.Add(new Label { Text = "Mic light", Font = Ui.Bold, Location = new Point(0, 196), Size = new Size(300, 26) });
+            psMicBtns = PsButtons(p, PsMicNames, 224, 150, i => { psLive_Set(2, i); });
+            p.Controls.Add(new Label
             {
-                Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 462), Size = new Size(650, 80), UseMnemonic = false,
-                Text = "Axiontune remembers these and sets them again whenever the controller is plugged in. Games and Steam can change them while they run. " +
-                       "Works by cable with DualSense, DualSense Edge, DualShock 4, and Battle Beaver or other modded versions of them."
-            };
-            p.Controls.Add(psNote);
+                Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 272), Size = new Size(640, 56), UseMnemonic = false,
+                Text = "Axiontune sets these again whenever the controller is plugged in with its cable. Games and Steam can change them while they run."
+            });
         }
 
         Button[] PsButtons(Panel p, string[] names, int y, int w, Action<int> click)
@@ -20019,8 +20103,22 @@ namespace MouseSettingsApp
             try { psLive = PsPad.Open(); } catch { psLive = null; }
             if (psLive == null) return;
             try { psLive.StartReading(); } catch { }
-            int light = Store.PsLight, leds = Store.PsLeds, mic = Store.PsMic, trig = Store.PsTrigger;
-            if (light != 0) { psLive.Light = Color.FromArgb(light & 0xFFFFFF); psLive.LightSet = true; psLive.Light = Color.FromArgb(255, psLive.Light); }
+            int leds = Store.PsLeds, mic = Store.PsMic, trig = Store.PsTrigger;
+            // The light bar color from before the Lights part took over becomes its color, once.
+            int light = Store.PsLight;
+            if (light != 0)
+            {
+                if (RgbLook("ps") == null)
+                {
+                    var was = Color.FromArgb(255, Color.FromArgb(light & 0xFFFFFF));
+                    var look = new Rgb.Look { Effect = was.R + was.G + was.B == 0 ? Rgb.Off : Rgb.Solid, Bright = 100 };
+                    if (look.Effect == Rgb.Solid) look.Color = was;
+                    lock (rgbGate) rgbLooks["ps"] = look;
+                    try { Store.SetRgbLook("ps", look.ToString()); } catch { }
+                }
+                Store.PsLight = 0;
+            }
+            if (psLive.Usb && RgbLook("ps") != null) RgbScan(rgbScanned);   // its lights come back right away
             if (leds > 0) psLive.PlayerLeds = leds - 1;
             if (mic > 0) psLive.MicLed = mic - 1;
             if (trig > 0) psLive.Trigger = trig - 1;
@@ -21594,7 +21692,6 @@ namespace MouseSettingsApp
 
         // ---------------- Nintendo Switch controllers
         SwitchPad swLive;
-        Label swLabel;
         Button[] swLedBtns;
         Button swHomeBtn;
 
@@ -21624,9 +21721,10 @@ namespace MouseSettingsApp
 
         void RefreshSwitchLights()
         {
-            if (swLabel == null) return;
+            if (swLedBtns == null) return;
+            StackPadSetup();
             bool on = swLive != null;
-            swLabel.Visible = swHomeBtn.Visible = on;
+            swHomeBtn.Visible = on;
             for (int i = 0; i < 4; i++)
             {
                 var b = swLedBtns[i];
@@ -21669,17 +21767,21 @@ namespace MouseSettingsApp
         void RefreshPsPage()
         {
             if (psInfo == null) return;
-            if (psLive == null) { psInfo.Text = "No PlayStation controller found. Plug it in with a USB cable."; return; }
+            if (psLive == null)
+            {
+                psInfo.Text = devs == null || devs.Controller == null ? "No controller found. Plug one in with its USB cable or turn it on."
+                    : devs.PadSony ? "Couldn't open your " + devs.Controller + ". Plug it in with a USB cable."
+                    : devs.PadSwitch ? devs.Controller + " connected."
+                    : devs.Controller + " connected. It keeps no settings that Axiontune can change. Check it on the Test tab.";
+                StackPadSetup();
+                return;
+            }
             psInfo.Text = psLive.Name + (psLive.Usb ? "  ·  USB" : "  ·  Bluetooth (plug in the cable to change settings)") + (psFirmware != null ? "  ·  " + psFirmware : "") +
                           (psLive.Battery >= 0 ? "  ·  battery " + psLive.Battery + "%" + (psLive.Charging ? " charging" : "") : "");
-            bool ds = psLive.IsDualSense;
-            foreach (var arr in new[] { psLedBtns, psMicBtns, psTrigBtns }) foreach (var b in arr) b.Visible = ds;
-            psLedLabel.Visible = psMicLabel.Visible = psTrigLabel.Visible = ds;
             MarkButtons(psLedBtns, psLive.PlayerLeds);
             MarkButtons(psMicBtns, psLive.MicLed);
             MarkButtons(psTrigBtns, psLive.Trigger);
-            if (psLive.LightSet) psWheel.SetColor(psLive.Light.GetBrightness() < 0.02f ? Color.FromArgb(0, 0, 255) : psLive.Light);
-            psBar.Invalidate();
+            StackPadSetup();
         }
 
         void psLive_Set(int what, int value)
@@ -21695,31 +21797,10 @@ namespace MouseSettingsApp
                          : "The controller didn't take the change. Plug it in with a USB cable.");
         }
 
-        void PsPreviewLight()
-        {
-            var c = psWheel.Value;
-            psLightText.ForeColor = Ui.Readable(c);
-            psLightText.Text = "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2") + "  ·  let go to set it";
-            if (psLive != null) { psLive.Light = c; psLive.LightSet = true; try { psLive.Send(); } catch { } }
-        }
-
-        void PsSaveLight() { PsSetLight(psWheel.Value, false); }
-
-        void PsSetLight(Color c, bool silentText)
-        {
-            Store.PsLight = (c.ToArgb() & 0xFFFFFF) | 0x1000000;
-            if (psLive == null) { SetStatus("Plug in your PlayStation controller with a USB cable."); return; }
-            psLive.Light = c; psLive.LightSet = true;
-            bool ok = false;
-            try { ok = psLive.Send(); } catch { }
-            if (!silentText) { psLightText.ForeColor = Ui.Readable(c); psLightText.Text = "Light bar: #" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2"); }
-            SetStatus(ok ? "Light bar color set and saved." : "The controller didn't take the change. Plug it in with a USB cable.");
-        }
-
         // ---------------- Controller pages (GameSir and other Xbox-style controllers)
 
         PadView padView;
-        Label padInfo, padReadout, batteryInfo, vibInfo;
+        Label padInfo, padReadout;
         System.Windows.Forms.Timer padTimer, rumbleStop;
         int padSlot = -1;
         string batteryText = "";
@@ -21731,7 +21812,7 @@ namespace MouseSettingsApp
             AddTitle(p, "Controller");
             p.Controls.Add(new Label
             {
-                Text = "Move the sticks and press buttons. The button names change to match an Xbox-style or PlayStation controller.",
+                Text = "Move the sticks and press buttons to see them here.",
                 Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 38), Size = new Size(650, 22)
             });
             padInfo = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, 62), Size = new Size(650, 26), UseMnemonic = false };
@@ -21742,7 +21823,7 @@ namespace MouseSettingsApp
             p.Controls.Add(padReadout);
             p.Controls.Add(new Label
             {
-                Text = "Spin each stick around the edge to test its range. For drift, let go of both sticks and click Check stick drift.",
+                Text = "Spin each stick around the edge to test its range. For drift, let go and click Check stick drift.",
                 Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 424), Size = new Size(650, 22)
             });
             var joy = Ui.MakeButton("Windows controller settings...", new Rectangle(0, 462, 290, 42), false);
@@ -21824,8 +21905,8 @@ namespace MouseSettingsApp
             int pct = (int)Math.Round(v * 100);
             if (v < 0.06) return name + ": " + pct + "% at rest. No drift.";
             if (v < 0.10) return name + ": " + pct + "% at rest. Fine; a game deadzone of 10% hides it.";
-            if (v < 0.20) return name + ": " + pct + "% at rest. Slight drift: set the game's deadzone to about " + (pct + 3) + "%, or recalibrate (Calibrate tab).";
-            return name + ": " + pct + "% at rest. This stick is drifting: recalibrate it (Calibrate tab). If that doesn't help, the stick may need repair.";
+            if (v < 0.20) return name + ": " + pct + "% at rest. Slight drift: set the game's deadzone to about " + (pct + 3) + "%, or recalibrate it below.";
+            return name + ": " + pct + "% at rest. This stick is drifting: recalibrate it below. If that doesn't help, the stick may need repair.";
         }
 
         void FinishDriftCheck(string error)
@@ -21867,32 +21948,29 @@ namespace MouseSettingsApp
             stop.Click += delegate { Rumble(0, 0); };
             p.Controls.Add(buzz); p.Controls.Add(strong); p.Controls.Add(gentle); p.Controls.Add(stop);
 
-            batteryInfo = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, 342), Size = new Size(650, 26), UseMnemonic = false };
-            p.Controls.Add(batteryInfo);
-            vibInfo = new Label
+            p.Controls.Add(new Label
             {
-                Text = "This is a quick motor test. The vibration strength games use is on the first tab.",
-                Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 376), Size = new Size(650, 44)
-            };
-            p.Controls.Add(vibInfo);
-            swLabel = new Label { Text = "Switch controller lights", Font = Ui.Bold, ForeColor = Ui.Text, Location = new Point(0, 432), Size = new Size(650, 26), Visible = false };
-            p.Controls.Add(swLabel);
+                Text = "This only tests the motors. If your controller can store how strong games shake it, that's on the Setup tab.",
+                Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 330), Size = new Size(640, 44)
+            });
+            rumbleStop = new System.Windows.Forms.Timer { Interval = 1000 };
+            rumbleStop.Tick += delegate { rumbleStop.Stop(); Rumble(0, 0); };
+        }
+
+        void BuildSwitchLights(Panel p)
+        {
             swLedBtns = new Button[4];
             for (int i = 0; i < 4; i++)
             {
                 int bit = 1 << i;
-                var b = Ui.MakeButton("Player " + (i + 1), new Rectangle(i * 112, 464, 104, 40), false);
-                b.Visible = false;
+                var b = Ui.MakeButton("Player " + (i + 1), new Rectangle(i * 112, 44, 104, 40), false);
                 b.Click += delegate { SwToggle(bit); };
                 swLedBtns[i] = b;
                 p.Controls.Add(b);
             }
-            swHomeBtn = Ui.MakeButton("Home light", new Rectangle(460, 464, 182, 40), false);
-            swHomeBtn.Visible = false;
+            swHomeBtn = Ui.MakeButton("Home light", new Rectangle(458, 44, 182, 40), false);
             swHomeBtn.Click += delegate { SwToggle(0); };
             p.Controls.Add(swHomeBtn);
-            rumbleStop = new System.Windows.Forms.Timer { Interval = 1000 };
-            rumbleStop.Tick += delegate { rumbleStop.Stop(); Rumble(0, 0); };
         }
 
         void Rumble(int left, int right)
@@ -21988,13 +22066,11 @@ namespace MouseSettingsApp
             }
             calView.State = s;
             if (ok && calStep >= 10) CalFeed(s.Pad);
-            if (pages[PageCal].Visible) calView.Invalidate();
-            if (pages[PageCt].Visible) padView.Invalidate();
+            if (pages[PageCt].Visible) { padView.Invalidate(); if (calStep > 0) calView.Invalidate(); }
             if (!ok)
             {
                 padInfo.Text = devs != null && devs.PadOther ? devs.Controller + " is connected, but its buttons can't be read here. Plug it in with a USB cable." : "No controller found";
                 padReadout.Text = "";
-                batteryInfo.Text = "No controller found";
                 if (driftOn) FinishDriftCheck("No controller found. Plug it in with a USB cable and try again.");
                 return;
             }
@@ -22002,13 +22078,11 @@ namespace MouseSettingsApp
             {
                 padInfo.Text = swLive.Name + " connected" + (swLive.Usb ? " by USB" : "") +
                                (swLive.Battery >= 0 ? "  ·  battery " + swLive.Battery + "%" + (swLive.Charging ? " (charging)" : "") : "");
-                batteryInfo.Text = padInfo.Text;
             }
             else if (sony)
             {
                 string bt = psLive.Battery >= 0 ? "  ·  battery " + psLive.Battery + "%" + (psLive.Charging ? " (charging)" : "") : "";
                 padInfo.Text = psLive.Name + " connected" + (psLive.Usb ? " by USB" : "") + bt;
-                batteryInfo.Text = padInfo.Text;
             }
             else if ((DateTime.Now - batteryChecked).TotalSeconds > 5)
             {
@@ -22029,7 +22103,6 @@ namespace MouseSettingsApp
             {
                 string who = (Pad.GameSirPresent() ? "GameSir controller" : "Controller") + " " + (padSlot + 1) + " connected";
                 padInfo.Text = who + (batteryText.Length > 0 ? "  ·  " + batteryText : "");
-                batteryInfo.Text = padInfo.Text;
             }
             var p = s.Pad;
             var pressed = new List<string>();
@@ -24565,13 +24638,16 @@ namespace MouseSettingsApp
             u.Bright.Enabled = u.Speed.Enabled = u.Pick.Enabled = u.All.Enabled = on;
             foreach (var d in u.Dots) d.Enabled = on;
             u.All.Enabled = on && devs.Count > 1;
-            // A GameSir controller keeps its lights in its own settings, shown just below: hide the empty controls above them
-            bool gsLights = u.Kind == 2 && !on && this.devs != null && this.devs.PadTarantula && !this.devs.PadSony;
-            foreach (var b in u.Fx) b.Visible = !gsLights;
-            u.Bright.Visible = u.Speed.Visible = u.Pick.Visible = u.All.Visible = u.How.Visible = u.ColorHead.Visible = !gsLights;
-            foreach (var d in u.Dots) d.Visible = !gsLights;
-            if (u.Again != null) u.Again.Visible = !gsLights;
-            if (gsLights) { u.Info.Text = "Your GameSir's lights are just below: pick an effect, brightness and color, then click Save to controller."; return; }
+            // A controller without lights gets one line instead of a page of grey buttons.
+            if (u.Kind == 2)
+            {
+                foreach (var b in u.Fx) b.Visible = on;
+                u.Bright.Visible = u.Speed.Visible = u.Pick.Visible = u.Again.Visible = u.How.Visible = u.ColorHead.Visible = on;
+                u.All.Visible = devs.Count > 1;
+                if (!baseClient.IsEmpty) PlaceX(u.Again, devs.Count > 1 ? (int)(278 * PadScale()) : 0);
+                foreach (var d in u.Dots) d.Visible = on;
+                StackPadSetup();
+            }
             if (!on)
             {
                 u.Info.Text = rgbScanning ? "Looking for lights..." : rgbScanned ? "No " + word + " with lights Axiontune can drive was found." : "";
@@ -26654,7 +26730,9 @@ namespace MouseSettingsApp
             if (index == PageMon || index == PageMonTest || index == PageMonOsd) RefreshMonitorPage();
             // Read-only: what the controller has now (an open edit is left alone).
             if ((index == PageGs || index == PageGsBtns) && !gpBusy && !GpDirty()) GpLoad(gpSet != null ? gpProfile : 0);
-            if (index == PageCs || index == PageSticks) LoadPadSettings();
+            if (index == PagePs) { RefreshPadSetup(); RgbOpened(2); }
+            if (index == PageBtns && devs != null && devs.PadSony) RefreshButtonsPage();
+            if (index == PageCt) StackPadTest();
         }
 
         // Still reading what this page shows.
@@ -26664,7 +26742,7 @@ namespace MouseSettingsApp
             if (index == PageDns) return dnsBusy;
             if (index == PageCommunity) return comBusy;
             if (index == PageGs || index == PageGsBtns) return gpBusy;
-            if (index == PageCs || index == PageSticks) return padBusy;
+            if (index == PagePs || index == PageBtns) return btnBusy;
             return false;
         }
 
@@ -28628,17 +28706,15 @@ namespace MouseSettingsApp
             if (index == PageLag) RefreshLagLimit();
             if (index == PageMouseRgb) RgbOpened(0);
             if (index == PageKbRgb) RgbOpened(1);
-            if (index == PagePadRgb) RgbOpened(2);
-            if (index == PageCt || index == PageVib || index == PageCal || index == PageBtns) StartPad(); else StopPad();
+            if (index == PageCt || index == PageBtns) StartPad(); else StopPad();
+            if (index == PageCt) StackPadTest();
             if (index == PageBtns) RefreshButtonsPage();
-            if (index == PagePadRgb) GmPadDone();
             if (index == PageDelay) CheckPorts();
             if (!GmHostPage(index)) GmShowBlocks(false);
             CloseConfirmBox();
-            if (index != PageCal) CancelCalibration(false); else UpdateCalChips();
+            if (index != PageCt) CancelCalibration(false); else UpdateCalChips();
             if (index == PageCs || index == PageSticks) LoadPadSettings();
-            if (index == PagePt) RefreshOverclock();
-            if (index == PagePs) { PsConnect(); RefreshPsPage(); psLastRateAt = DateTime.MinValue; psRate.Text = "Polling rate: measuring..."; psRateTimer.Start(); }
+            if (index == PagePs) { PsConnect(); RefreshPadSetup(); RgbOpened(2); psLastRateAt = DateTime.MinValue; psRate.Text = "Measuring..."; psRateTimer.Start(); }
             if (index == PageKt) { if (travelKb == null) StartTravelTest(); } else if (travelKb != null) StopTravelTest();
             if (index == PageHw || index == PageDpi)
             {
@@ -28947,6 +29023,7 @@ namespace MouseSettingsApp
             catch { }
             sizeRestored = true;
             ApplyLayout();
+            StackPadTest(); StackPadSetup();
             InitBackdrop();
         }
 
@@ -29016,6 +29093,7 @@ namespace MouseSettingsApp
             }
             finally { zoomApplying = false; }
             ResumeLayout();
+            if (rezoom && zoomBase.Count > 0) { StackPadTest(); StackPadSetup(); }   // back in place if they were scrolled
             if (rezoom) Invalidate(true);
             else Invalidate(false);   // the page card moved with the page
         }
@@ -29117,7 +29195,7 @@ namespace MouseSettingsApp
             {
                 int slot = i;
                 var b = Ui.MakeButton(EdgeProfiles.SlotNames[i], new Rectangle(74 + i * 152, 0, 144, 40), false);
-                b.Click += delegate { if (!btnBusy && btnSlot != slot) { btnSlot = slot; LoadEdgeButtons(); } };
+                b.Click += delegate { PickEdgeSlot(slot); };
                 btnSlotBtns[i] = b;
                 btnEdgePanel.Controls.Add(b);
             }
@@ -29128,8 +29206,8 @@ namespace MouseSettingsApp
             btnPad.MapChanged += delegate { UpdateButtonsDirty(); if (btnChips != null) btnChips.Invalidate(); };
             btnEdgePanel.Controls.Add(btnPad);
             // With a real picture of the controller: the picture on a card, and the buttons as tiles under it.
-            btnEdgeCard = new PadCard { Bounds = new Rectangle(0, 76, 662, 186), Visible = false };
-            btnChips = new RemapChips { Bounds = new Rectangle(0, 272, 662, 176), Pad = btnPad, Visible = false };
+            btnEdgeCard = new PadCard { Bounds = new Rectangle(0, 76, 642, 186), Visible = false };
+            btnChips = new RemapChips { Bounds = new Rectangle(0, 272, 642, 176), Pad = btnPad, Visible = false };
             btnEdgePanel.Controls.Add(btnEdgeCard);
             btnEdgePanel.Controls.Add(btnChips);
             int by = 456;
@@ -29138,11 +29216,11 @@ namespace MouseSettingsApp
             btnResetBtn = Ui.MakeButton("Reset to normal", new Rectangle(232, by, 180, 42), false);
             btnResetBtn.Click += delegate { var m = new byte[16]; for (int i = 0; i < 16; i++) m[i] = (byte)i; ShowEdgeMap(m); };
             btnReloadBtn = Ui.MakeButton("Read again", new Rectangle(424, by, 150, 42), false);
-            btnReloadBtn.Click += delegate { LoadEdgeButtons(); };
+            btnReloadBtn.Click += delegate { AskDropChanges(EdgeChanged(), LoadEdgeButtons); };
             btnEdgePanel.Controls.AddRange(new Control[] { btnSaveBtn, btnResetBtn, btnReloadBtn });
             btnEdgePanel.Controls.Add(new Label
             {
-                Text = "Click a tile to change a button. Switch profiles with Fn + Square, Cross or Circle.",
+                Text = "Click a tile to change a button. Sticks and triggers are on the Setup tab. Switch profiles with Fn + Square, Cross or Circle.",
                 Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, by + 46), Size = new Size(650, 34)
             });
         }
@@ -29315,7 +29393,6 @@ namespace MouseSettingsApp
             GmAddBlock(pages[PageSticks], PageSticks, "Hair triggers, curves and stick path", gmTrigBox, gmStickBox);
             GmAddBlock(pages[PageCs], PageCs, "Profiles and gyro", gmProfBox, gmGyroBox);
             GmAddBlock(pages[PagePadRgb], PagePadRgb, "GameSir controller lights", gmLightBox);
-            BuildEdgeSticks(gmBlocks[0]);
         }
 
         // ---- DualSense Edge: stick curves, stick deadzones and trigger ranges of the profile picked on the Buttons tab
@@ -29325,10 +29402,27 @@ namespace MouseSettingsApp
         EdgeProfiles.Sticks edEdit;
         bool edFill;
 
-        void BuildEdgeSticks(GmBlock b)
+        Button[] edSlotBtns;
+        Button edSaveBtn;
+        Label edInfo;
+
+        void BuildEdgeSticks(Panel p)
         {
-            edgeBox = GmSection("Sticks and triggers in this profile", "The same settings as Sony's PlayStation Accessories app. Saved with Save to controller above.", 580);
-            edgeBox.Location = new Point(0, b.Top);
+            edInfo = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 38), Size = new Size(640, 22), UseMnemonic = false, AutoEllipsis = true };
+            p.Controls.Add(edInfo);
+            edSlotBtns = new Button[3];
+            for (int i = 0; i < 3; i++)
+            {
+                int slot = i;
+                var b = Ui.MakeButton(EdgeProfiles.SlotNames[i], new Rectangle(i * 142, 66, 134, 40), false);
+                b.Click += delegate { PickEdgeSlot(slot); };
+                edSlotBtns[i] = b;
+                p.Controls.Add(b);
+            }
+            edSaveBtn = Ui.MakeButton("Save to controller", new Rectangle(440, 66, 200, 40), true);
+            edSaveBtn.Click += delegate { AskSaveEdgeButtons(); };
+            p.Controls.Add(edSaveBtn);
+            edgeBox = new Panel { Bounds = new Rectangle(0, 120, 640, 500), Visible = false };
             Func<string, int, string[], FlatCombo> combo = (text, y, items) =>
             {
                 edgeBox.Controls.Add(new Label { Text = text, Font = Ui.Bold, Location = new Point(0, y + 4), Size = new Size(170, 26), UseMnemonic = false });
@@ -29345,21 +29439,22 @@ namespace MouseSettingsApp
                 edgeBox.Controls.Add(s);
                 return s;
             };
-            edSide = combo("Stick", 56, new[] { "Left stick", "Right stick" });
-            edPreset = combo("Curve", 96, EdgeProfiles.PresetNames);
-            edLevel = slider("Curve adjustment", "-5", "+5", 0, 10, 136, v => v == 5 ? "Middle" : (v > 5 ? "+" : "") + (v - 5));
-            edDead = slider("Deadzone", "Off", "30%", 0, 30, 232, v => v == 0 ? "Off" : v + "%");
-            edTrig = combo("Trigger", 336, new[] { "L2", "R2" });
-            edTrigMin = slider("Starts at", "0%", "100%", 0, 99, 376, v => v + "%");
-            edTrigMax = slider("Full press at", "0%", "100%", 1, 100, 472, v => v + "%");
-            b.Inner.Controls.Add(edgeBox);
+            edSide = combo("Stick", 0, new[] { "Left stick", "Right stick" });
+            edPreset = combo("Curve", 40, EdgeProfiles.PresetNames);
+            edLevel = slider("Curve adjustment", "-5", "+5", 0, 10, 80, v => v == 5 ? "Middle" : (v > 5 ? "+" : "") + (v - 5));
+            edDead = slider("Deadzone", "Off", "30%", 0, 30, 176, v => v == 0 ? "Off" : v + "%");
+            edTrig = combo("Trigger", 280, new[] { "L2", "R2" });
+            edTrigMin = slider("Starts at", "0%", "100%", 0, 99, 320, v => v + "%");
+            edTrigMax = slider("Full press at", "0%", "100%", 1, 100, 416, v => v + "%");
+            p.Controls.Add(edgeBox);
         }
 
         void ShowEdgeSticks()
         {
             if (edgeBox == null) return;
-            edgeBox.Visible = btnIsEdge && edEdit != null && btnEdgePanel.Visible;
-            if (!edgeBox.Visible) return;
+            bool have = btnIsEdge && edEdit != null;
+            edgeBox.Visible = have;
+            if (!have) return;
             edFill = true;
             try
             {
@@ -29812,7 +29907,7 @@ namespace MouseSettingsApp
             {
                 int prof = i + 1;
                 var b = Ui.MakeButton("Profile " + prof, new Rectangle(i * 94, 22, 88, 34), false);
-                b.Click += delegate { GpLoad(prof); };
+                b.Click += delegate { AskDropChanges(GpDirty(), () => GpLoad(prof)); };
                 gpProfBtns[i] = b;
                 p.Controls.Add(b);
             }
@@ -30304,7 +30399,7 @@ namespace MouseSettingsApp
             {
                 int prof = i + 1;
                 var b = Ui.MakeButton(prof == 5 ? "Shift layer" : "Profile " + prof, new Rectangle(i * 90, 22, 84, 34), false);
-                b.Click += delegate { GpLoad(prof); };
+                b.Click += delegate { AskDropChanges(GpDirty(), () => GpLoad(prof)); };
                 gbProfBtns[i] = b;
                 p.Controls.Add(b);
             }
@@ -30842,11 +30937,11 @@ namespace MouseSettingsApp
             {
                 btnIsEdge = present;
                 btnEdgePanel.Visible = present;
-                if (!present && edgeBox != null) edgeBox.Visible = false;
+                StackPadSetup();
                 btnNote.Visible = btnSub.Visible = !present;
                 if (present) gsPanel.Visible = false;
                 UpdatePadPictures(devs != null ? devs.Controller : null);
-                if (present) { btnNote.Text = ""; LoadEdgeButtons(); return; }
+                if (present) { btnNote.Text = ""; if (!EdgeChanged()) LoadEdgeButtons(); return; }   // changes that aren't saved yet stay
                 if (devs != null && (devs.PadTarantula || devs.PadGameSir))
                 {
                     btnNote.Text = "Reading your GameSir controller...";
@@ -30892,6 +30987,26 @@ namespace MouseSettingsApp
             }
         }
 
+        // Changed on the Buttons or Setup tab and not saved yet.
+        bool EdgeChanged() { return btnProfile != null && btnProfile.Map != null && (!EdgeMapFromScreen().SequenceEqual(btnProfile.Map) || EdgeSticksChanged()); }
+
+        void PickEdgeSlot(int slot)
+        {
+            if (btnBusy || btnSlot == slot) return;
+            AskDropChanges(EdgeChanged(), () => { if (btnBusy) return; btnSlot = slot; LoadEdgeButtons(); });
+        }
+
+        // The Setup tab shows the same profile, status and Save as the Buttons tab.
+        void MirrorEdge()
+        {
+            if (edSlotBtns == null || btnSaveBtn == null) return;
+            for (int i = 0; i < 3; i++) { StyleChoice(edSlotBtns[i], i == btnSlot); edSlotBtns[i].Enabled = !btnBusy; }
+            edSaveBtn.Enabled = btnSaveBtn.Enabled;
+            bool changed = !btnBusy && EdgeChanged();
+            edInfo.Text = btnBusy || btnProfile == null ? btnInfo.Text : changed ? "Changed. Click Save to controller to keep it." : "What the " + EdgeProfiles.SlotNames[btnSlot] + " profile has now. Use it with Fn + " + EdgeProfiles.SlotNames[btnSlot] + ".";
+            edInfo.ForeColor = changed ? Ui.Accent : Ui.Muted;
+        }
+
         void LoadEdgeButtons()
         {
             if (btnBusy) return;
@@ -30907,7 +31022,7 @@ namespace MouseSettingsApp
                 btnProfile = pr;
                 edEdit = pr != null && pr.S != null ? pr.S.Clone() : null;
                 ShowEdgeSticks();
-                if (pr == null) { btnInfo.Text = "Couldn't read this profile. Plug the controller in with the USB cable and click Read again."; btnReloadBtn.Enabled = true; return; }
+                if (pr == null) { btnInfo.Text = "Couldn't read this profile. Plug the controller in with the USB cable and click Read again."; btnReloadBtn.Enabled = true; foreach (var b in btnSlotBtns) b.Enabled = true; MirrorEdge(); return; }
                 btnInfo.Text = pr.Empty ? "This profile is empty. Saving creates it (as a copy of the default profile, named Axiontune)."
                                         : "Profile \"" + pr.Name + "\". Click a button below to change it, then click Save to controller.";
                 ShowEdgeMap(pr.Map);
@@ -30937,6 +31052,7 @@ namespace MouseSettingsApp
             if (btnSaveBtn == null) return;
             bool changed = btnProfile != null && (btnProfile.Empty || !EdgeMapFromScreen().SequenceEqual(btnProfile.Map) || EdgeSticksChanged());
             btnSaveBtn.Enabled = !btnBusy && btnProfile != null && changed;
+            MirrorEdge();
         }
 
         void SetEdgeButtonsEnabled(bool on)
@@ -30946,12 +31062,13 @@ namespace MouseSettingsApp
             btnResetBtn.Enabled = btnReloadBtn.Enabled = on;
             UpdateButtonsDirty();
             if (!on) btnSaveBtn.Enabled = false;
+            MirrorEdge();
         }
 
         void AskSaveEdgeButtons()
         {
             if (btnBusy || btnProfile == null) return;
-            ShowConfirmBox("Save these buttons to the " + EdgeProfiles.SlotNames[btnSlot] + " profile?", "", "Save", SaveEdgeButtons);
+            ShowConfirmBox("Save your changes to the " + EdgeProfiles.SlotNames[btnSlot] + " profile?", "", "Save", SaveEdgeButtons);
         }
 
         void SaveEdgeButtons()
@@ -30967,7 +31084,7 @@ namespace MouseSettingsApp
             RunInBackground(() => { try { err = EdgeProfiles.Write(slot, map, "Axiontune", sticks); } catch (Exception ex) { err = ex.Message; } }, () =>
             {
                 btnBusy = false;
-                if (err != null) { SetStatus("Buttons not saved: " + err); btnInfo.Text = err; SetEdgeButtonsEnabled(true); return; }
+                if (err != null) { SetStatus("Not saved: " + err); btnInfo.Text = err; SetEdgeButtonsEnabled(true); return; }
                 SetStatus((sticks != null ? "Buttons, sticks and triggers" : "Buttons") + " saved to the " + EdgeProfiles.SlotNames[slot] + " profile. Use it with Fn + " + EdgeProfiles.SlotNames[slot] + ".");
                 LoadEdgeButtons();
             });
@@ -31395,9 +31512,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.123";
+        public const string Version = "2.0.124";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Razer keyboards: lights now work on models that do not share their polling rate, like the Huntsman Mini, and reading the keyboard is steadier.";
+        public const string WhatsNew = "The controller section is simpler: three tabs called Setup, Buttons and Test. Unsaved controller changes are no longer lost when you switch tabs, and light color is set in one place.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }

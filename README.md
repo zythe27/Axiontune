@@ -27,7 +27,7 @@ Axiontune updates itself: it checks for a new version when it starts and about e
 
 2K to 8K on a DualSense needs the hidusbf driver by SweetLow (signed by Battle Beaver Customs).
 The driver doesn't come with Axiontune: download it from Battle Beaver at https://battlebeavercustoms.com/pages/overclocking.
-Then pick the rate on Axiontune's **Controller > Polling test** tab. If the driver isn't set up yet, Axiontune can install the one you downloaded. It asks you first, and so does Windows.
+Then pick the rate on Axiontune's **Controller > Setup** tab. If the driver isn't set up yet, Axiontune can install the one you downloaded. It asks you first, and so does Windows.
 
 ## Privacy
 
