@@ -1,6 +1,6 @@
-version=2.0.132
-notes=Axiontune has a new design: calmer, easier to read, and your app color only marks what is selected or clickable. Good news is green now, never your app color. Want the old one back? Open App > Customize and pick Classic under Design.
-Axiontune.cs=dbd63b8b1d40893097b4ac77da4ea1b6bee3f6e5a4879289b98139f3b39cf942
+version=2.0.133
+notes=At the bigger app sizes, Optimization, Game profiles and the controller Buttons tab no longer get extra scroll bars that cut off the last line, and the Motion test text on Screen test shows in full. New in the last update: a calmer design. Want the old one back? Open App > Customize and pick Classic under Design.
+Axiontune.cs=4b4599474ca6fa23b61f94d14eb597a9dd398e964affbda72a31fc200cf01869
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=8934e7f5dc2bd1a0725a111a6be55def76fb8d9dbbc0e1a60cd202bc22aa32ec
+Axiontune.cs.gz=55268c067a62a5f230bbd402c72d4aadd3cef30e556b99eac92e4bf53c5c953c

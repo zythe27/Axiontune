@@ -20843,7 +20843,7 @@ namespace MouseSettingsApp
                 p.Controls.Add(card);
             }
             var motion = new CardPanel { Bounds = new Rectangle(0, 362, 438, 120), Title = "Motion & overdrive" };
-            motion.Controls.Add(new Label { Text = "Boxes move across gray bands. A smear behind them: turn overdrive up in the monitor's menu. A bright or dark halo: turn it down. It also counts skipped frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(14, 32), Size = new Size(410, 46), UseMnemonic = false });
+            motion.Controls.Add(new Label { Text = "Boxes move across gray bands. A smear: turn overdrive up in the monitor's menu. A halo: turn it down. It also counts skipped frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(14, 32), Size = new Size(410, 46), UseMnemonic = false });
             var mgo = Ui.MakeButton("Start", new Rectangle(14, 78, 90, 32), false);
             mgo.Font = Ui.Small;
             mgo.Click += delegate { RunScreenTest(6); };
@@ -29738,6 +29738,8 @@ namespace MouseSettingsApp
                     if (!zoomHooked.Contains(c) || rezoom) ZoomTree(c, true);
                     var zr = Ui.Zr(r);
                     if (c != navPanel) { zr = Ui.ZrX(new Rectangle(r.X - navFull, r.Y, r.Width, r.Height)); zr.X += navFullZ; }   // beside the sidebar: stretched sideways
+                    var sp = c as ScrollableControl;
+                    if (sp != null && sp.AutoScroll) zr.Size = Ui.ZrX(new Rectangle(0, 0, r.Width, r.Height)).Size;   // rounded like what's inside it: a page one pixel too short got scroll bars that cut its last line
                     if (c == tabBar && !Ui.Modern) { var plain = Ui.Zr(new Rectangle(r.X - navFull, r.Y, r.Width, r.Height)); plain.X = zr.X + (zr.Width - plain.Width) / 2; zr = plain; }   // the tab bar stays centered, not stretched
                     if (c == navPanel && NavBar) c.Bounds = new Rectangle(0, navSide == 2 ? 0 : ClientSize.Height - barZ, ClientSize.Width, barZ);
                     else if (c == navPanel) c.Bounds = new Rectangle(navRight ? ClientSize.Width - navZ : 0, zr.Y, navZ, ClientSize.Height - zr.Y);
@@ -32170,9 +32172,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.132";
+        public const string Version = "2.0.133";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Axiontune has a new design: calmer, easier to read, and your app color only marks what is selected or clickable. Good news is green now, never your app color. Want the old one back? Open App > Customize and pick Classic under Design.";
+        public const string WhatsNew = "At the bigger app sizes, Optimization, Game profiles and the controller Buttons tab no longer get extra scroll bars that cut off the last line, and the Motion test text on Screen test shows in full. New in the last update: a calmer design. Want the old one back? Open App > Customize and pick Classic under Design.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
