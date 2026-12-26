@@ -1,6 +1,6 @@
-version=2.0.126
-notes=Fixes from a scan of every tab: display changes go back by themselves if you don't keep them, lists stay in place when you scroll, network test and ping window with routers that don't answer pings, game settings, mouse Undo and more.
-Axiontune.cs=eb848b64adc974b923f20ee7b48197f940713ffe5f1c030dcd6a020b89a6e531
+version=2.0.127
+notes=Game settings: the tips box no longer cuts its last line in half.
+Axiontune.cs=9f42561410f39e6545a1fc77f1276cd1d5d965dff32887b57b28688907a4fe3d
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=bf30dfe8d45cf8ce61067888661457ae47169fb8731aa20cdd09856704210e2c
+Axiontune.cs.gz=1294ad10eee0234aeb158adb9da8ed8aa70f39e55b39f7afc1bb7760346024ca

@@ -31603,9 +31603,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.126";
+        public const string Version = "2.0.127";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Fixes from a scan of every tab: display changes go back by themselves if you don't keep them, lists stay in place when you scroll, network test and ping window with routers that don't answer pings, game settings, mouse Undo and more.";
+        public const string WhatsNew = "Game settings: the tips box no longer cuts its last line in half.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -33656,6 +33656,11 @@ namespace MouseSettingsApp
                 text.Top = list.Bottom + 8;
                 text.Height = Math.Max(3, (372 - 12 - text.Top - 16) / text.Font.Height) * text.Font.Height + 16;   // whole lines only: no half-cut line at the bottom
                 gc.Controls.AddRange(new Control[] { list, Ui.Framed(text) });
+                text.HandleCreated += delegate { WholeLines(); };
+                text.TextChanged += delegate { WholeLines(); };
+                text.FontChanged += delegate { WholeLines(); };
+                text.SizeChanged += delegate { WholeLines(); };
+                text.Parent.SizeChanged += delegate { WholeLines(); };
                 copy = null;
                 Controls.AddRange(new Control[] { pc, apply, undo, findBtn, note, gc });
             }
@@ -33686,6 +33691,21 @@ namespace MouseSettingsApp
                 try { Store.GameAdvicePick = game ?? ""; } catch { }
             };
             Shown += delegate { if (TopLevel) Begin(); };
+        }
+
+        // The tips box is as tall as its lines at every app size, so the last one is never cut in half.
+        bool lining;
+        void WholeLines()
+        {
+            if (lining || !text.IsHandleCreated) return;
+            int second = text.GetFirstCharIndexFromLine(1);
+            if (second < 0) return;
+            int first = text.GetPositionFromCharIndex(0).Y, line = text.GetPositionFromCharIndex(second).Y - first;
+            if (line < 5) return;
+            int top = Math.Max(0, first), room = text.Parent.Height - 2 * text.Top, h = top + (room - top - 2) / line * line + 2;
+            if (h < top + line || h == text.Height) return;
+            lining = true;
+            try { text.Height = h; } finally { lining = false; }
         }
 
         bool started, scanning;
