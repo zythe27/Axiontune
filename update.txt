@@ -1,6 +1,6 @@
-version=2.0.133
-notes=At the bigger app sizes, Optimization, Game profiles and the controller Buttons tab no longer get extra scroll bars that cut off the last line, and the Motion test text on Screen test shows in full. New in the last update: a calmer design. Want the old one back? Open App > Customize and pick Classic under Design.
-Axiontune.cs=4b4599474ca6fa23b61f94d14eb597a9dd398e964affbda72a31fc200cf01869
+version=2.0.134
+notes=The Optimization check-up and Your PC now say whether each drive is an SSD or a hard drive, so you can see where games will load slowly. It only reads your drives and changes nothing.
+Axiontune.cs=55e5dc48f11ba80490fafa38edc7b9c3edf27f0e07f875c00ba79f5dbef689a3
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=55268c067a62a5f230bbd402c72d4aadd3cef30e556b99eac92e4bf53c5c953c
+Axiontune.cs.gz=bd19f56932313f1566e78b9df8decc49ae7c19d1b2758cc8bac6d58fef339db4

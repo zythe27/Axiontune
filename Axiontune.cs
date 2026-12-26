@@ -3694,7 +3694,7 @@ namespace MouseSettingsApp
         {
             public double Cpu = -1, Gpu = -1, GpuMemPct = -1, MemPct = -1, DrivePct = -1;
             public double CpuTemp = double.NaN, GpuTemp = double.NaN, GpuFan = double.NaN;
-            public string GpuMem = "", MemText = "", DriveText = "", OtherDrives = "", FanText = "";
+            public string GpuMem = "", MemText = "", DriveText = "", OtherDrives = "", SysKind = "", FanText = ""; public List<string> OtherLong = new List<string>(), OtherShort = new List<string>();
         }
         public class Driver { public string Kind, Name, Version, Provider; public DateTime Date; }
 
@@ -3856,15 +3856,18 @@ namespace MouseSettingsApp
             try
             {
                 string sys = Path.GetPathRoot(Environment.GetFolderPath(Environment.SpecialFolder.Windows));
-                var others = new List<string>();
+                var others = new List<string>(); var othersShort = new List<string>();
                 foreach (var d in DriveInfo.GetDrives())
                 {
                     if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
                     double used = d.TotalSize - d.TotalFreeSpace, pct = 100.0 * used / d.TotalSize;
-                    string txt = d.Name.TrimEnd('\\') + " " + Gb(d.TotalFreeSpace) + " free of " + Gb(d.TotalSize);
-                    if (string.Equals(d.Name, sys, StringComparison.OrdinalIgnoreCase)) { r.DrivePct = pct; r.DriveText = txt; } else others.Add(txt);
+                    string kind = DriveKind.Of(d.Name), tag = kind == null ? "" : " (" + kind + ")", name = d.Name.TrimEnd('\\');
+                    string txt = name + " " + Gb(d.TotalFreeSpace) + " free of " + Gb(d.TotalSize);
+                    if (string.Equals(d.Name, sys, StringComparison.OrdinalIgnoreCase)) { r.DrivePct = pct; r.DriveText = txt; r.SysKind = kind ?? ""; }
+                    else { others.Add(txt + tag); othersShort.Add(name + " " + Gb(d.TotalFreeSpace) + " free" + tag); }
                 }
                 r.OtherDrives = others.Count == 0 ? "" : string.Join("   ·   ", others.ToArray());
+                r.OtherLong = others; r.OtherShort = othersShort;
             }
             catch { }
             // NVIDIA cards: read straight from the driver (nvml.dll). Nothing is run or changed.
@@ -3923,6 +3926,65 @@ namespace MouseSettingsApp
         }
     }
 
+    // Tells an SSD from a hard drive. Windows is asked whether the drive has to move a read head: no admin, and nothing is
+    // written or changed. When Windows doesn't say (some RAID, virtual and USB drives) nothing is shown for that drive.
+    static class DriveKind
+    {
+        [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr OpenDrive(string name, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+        [DllImport("kernel32.dll", EntryPoint = "DeviceIoControl")]
+        static extern bool AskDrive(IntPtr drive, uint code, byte[] ask, int askSize, byte[] answer, int answerSize, out int got, IntPtr overlapped);
+        [DllImport("kernel32.dll", EntryPoint = "CloseHandle")]
+        static extern bool CloseDrive(IntPtr drive);
+
+        class Seen { public string Kind; public DateTime At; }
+        static readonly Dictionary<string, Seen> seen = new Dictionary<string, Seen>();
+
+        // "SSD", "HDD", or null when not known. Remembered for 10 minutes: a drive's kind doesn't change, but a letter can move.
+        public static string Of(string root)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(root) || !Regex.IsMatch(root, @"^[A-Za-z]:\\?$")) return null;
+                string letter = root.Substring(0, 1).ToUpperInvariant();
+                lock (seen)
+                {
+                    Seen s;
+                    if (seen.TryGetValue(letter, out s) && (DateTime.UtcNow - s.At).TotalMinutes < 10) return s.Kind;
+                }
+                string kind = Probe(letter);
+                lock (seen) seen[letter] = new Seen { Kind = kind, At = DateTime.UtcNow };
+                return kind;
+            }
+            catch { return null; }
+        }
+
+        // In words, for sentences ("" when not known).
+        public static string Words(string kind) { return kind == "SSD" ? "SSD" : kind == "HDD" ? "hard drive" : ""; }
+
+        static string Probe(string letter)
+        {
+            IntPtr h = OpenDrive(@"\\.\" + letter + ":", 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);   // no access rights asked: enough to ask questions, and no admin needed
+            if (h == IntPtr.Zero || h == new IntPtr(-1)) return null;
+            try
+            {
+                bool? moves = Flag(h, 7);                    // StorageDeviceSeekPenaltyProperty: does it move a read head?
+                if (moves == null) return null;
+                if (!moves.Value) return "SSD";
+                return Flag(h, 8) == true ? null : "HDD";    // StorageDeviceTrimProperty: only SSDs trim, so a "head" that trims is a virtual drive: say nothing
+            }
+            finally { CloseDrive(h); }
+        }
+
+        static bool? Flag(IntPtr h, int property)
+        {
+            var ask = new byte[12]; BitConverter.GetBytes(property).CopyTo(ask, 0);   // property id, then query type 0 (standard)
+            var answer = new byte[12]; int got;
+            if (!AskDrive(h, 0x2D1400, ask, ask.Length, answer, answer.Length, out got, IntPtr.Zero) || got < 9) return null;   // IOCTL_STORAGE_QUERY_PROPERTY
+            return answer[8] != 0;
+        }
+    }
+
     static class PcTune
     {
         // Makes a Windows restore point before Optimize my PC changes admin settings (Axiontune already runs as admin then,
@@ -3948,7 +4010,7 @@ namespace MouseSettingsApp
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemStatus m);
         [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
 
-        public class Health { public int MemLoad; public long MemUsed, MemTotal, DiskFree, DiskTotal, Junk; public int JunkFiles, StartupOn; public string Drive = "C:"; public TimeSpan Up; }
+        public class Health { public int MemLoad; public long MemUsed, MemTotal, DiskFree, DiskTotal, Junk; public int JunkFiles, StartupOn; public string Drive = "C:", DiskKind = ""; public TimeSpan Up; }
 
         static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         static string WinDir { get { return Environment.GetFolderPath(Environment.SpecialFolder.Windows); } }
@@ -4103,6 +4165,7 @@ namespace MouseSettingsApp
             {
                 var d = new DriveInfo(Path.GetPathRoot(WinDir));
                 h.Drive = d.Name.TrimEnd('\\'); h.DiskFree = d.AvailableFreeSpace; h.DiskTotal = d.TotalSize;
+                h.DiskKind = DriveKind.Of(d.Name) ?? "";
             }
             catch { }
             try { h.Up = TimeSpan.FromMilliseconds(GetTickCount64()); } catch { }
@@ -24610,7 +24673,9 @@ namespace MouseSettingsApp
                 double gb = 1L << 30;
                 row(0, "Memory: " + (h.MemUsed / gb).ToString("0.0") + " of " + (h.MemTotal / gb).ToString("0.0") + " GB in use (" + h.MemLoad + "%)" + (h.MemLoad >= 85 ? " - close apps you aren't using" : ""), h.MemLoad < 85);
                 bool low = h.DiskTotal > 0 && h.DiskFree < h.DiskTotal / 10;
-                row(1, "Drive " + h.Drive + " " + PcTune.Size(h.DiskFree) + " free of " + PcTune.Size(h.DiskTotal) + (low ? " - almost full, games can stutter" : ""), !low);
+                bool hdd = h.DiskKind == "HDD";
+                row(1, "Drive " + h.Drive + " " + PcTune.Size(h.DiskFree) + " free of " + PcTune.Size(h.DiskTotal) + (h.DiskKind.Length > 0 ? " (" + DriveKind.Words(h.DiskKind) + ")" : "")
+                       + (low ? " - almost full, games can stutter" : hdd ? " - an SSD loads games faster" : ""), !low && !hdd);
                 row(2, h.Junk >= (1L << 20) ? "Junk files: " + PcTune.Size(h.Junk) + " you can clean (" + h.JunkFiles.ToString("N0") + " files)" : "Junk files: none", h.Junk < (1L << 20));
                 bool longUp = h.Up.TotalDays >= 7;
                 row(3, "On for: " + (h.Up.TotalDays >= 1 ? (int)h.Up.TotalDays + " day" + ((int)h.Up.TotalDays == 1 ? "" : "s") + ", " : "") + h.Up.Hours + " hour" + (h.Up.Hours == 1 ? "" : "s") + (longUp ? " - a restart clears out what has built up" : ""), !longUp);
@@ -24778,6 +24843,24 @@ namespace MouseSettingsApp
             ypTimer.Interval = new[] { 500, 1000, 2500 }[speed];
         }
 
+        // What fits the label: every drive in full, else every drive short, else as many short ones as fit and "+N more".
+        static string YpFit(Label l, List<string> full, List<string> shortList)
+        {
+            const string gap = "   ·   ";
+            var flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            Func<string, bool> fits = t => TextRenderer.MeasureText(t, l.Font, new Size(int.MaxValue, 100), flags).Width <= l.Width - 4;
+            string all = string.Join(gap, full.ToArray());
+            if (full.Count == 0 || fits(all)) return all;
+            all = string.Join(gap, shortList.ToArray());
+            if (fits(all)) return all;
+            for (int n = shortList.Count - 1; n >= 1; n--)
+            {
+                string t = string.Join(gap, shortList.Take(n).ToArray()) + gap + "+" + (shortList.Count - n) + " more";
+                if (fits(t)) return t;
+            }
+            return all;   // not even one drive fits: the label ends it with "..."
+        }
+
         // Puts this PC's parts, live readings and drivers on the clipboard as plain text (for a friend, a forum post or support).
         void CopyPcSummary()
         {
@@ -24793,7 +24876,7 @@ namespace MouseSettingsApp
                 {
                     sb.Append("Now: processor " + (r.Cpu < 0 ? "n/a" : Math.Round(r.Cpu) + "%") + ", graphics " + (r.Gpu < 0 ? "n/a" : Math.Round(r.Gpu) + "%") + ", memory " + (r.MemPct < 0 ? "n/a" : Math.Round(r.MemPct) + "%") + "\r\n");
                     sb.Append("Temps: processor " + YpTemp(r.CpuTemp, "n/a") + ", graphics " + YpTemp(r.GpuTemp, "n/a") + "\r\n");
-                    if (r.DriveText.Length > 0) sb.Append("Drive: " + r.DriveText + "\r\n");
+                    if (r.DriveText.Length > 0) sb.Append("Drive: " + r.DriveText + (r.SysKind.Length > 0 ? " (" + r.SysKind + ")" : "") + "\r\n");
                 }
                 if (ypDriverText.Length > 0) sb.Append("Drivers:\r\n" + ypDriverText);
                 Clipboard.SetText(sb.ToString().TrimEnd());
@@ -24862,10 +24945,11 @@ namespace MouseSettingsApp
                 row(5, r.GpuMemPct, r.GpuMemPct < 0 ? "not available" : r.GpuMem);
                 row(6, r.MemPct, r.MemText);
                 row(7, r.DrivePct, r.DriveText);
+                ypName[7].Text = r.SysKind == "SSD" ? "System SSD" : r.SysKind == "HDD" ? "System HDD" : "System drive";
                 ypTile[0].Push(r.Cpu, double.IsNaN(r.CpuTemp) ? "all cores" : "all cores · " + YpTemp(r.CpuTemp, ""));
                 ypTile[1].Push(r.Gpu, r.GpuMemPct < 0 ? "graphics" : r.GpuMem + " memory");
                 ypTile[2].Push(r.MemPct, r.MemText.Replace(" in use", ""));
-                ypOther.Text = r.OtherDrives; ypLast = r;
+                ypOther.Text = YpFit(ypOther, r.OtherLong, r.OtherShort); ypLast = r;
                 ypOther.Visible = (Store.YpHide & 8) == 0 && r.OtherDrives.Length > 0;
             });
         }
@@ -32172,9 +32256,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.133";
+        public const string Version = "2.0.134";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "At the bigger app sizes, Optimization, Game profiles and the controller Buttons tab no longer get extra scroll bars that cut off the last line, and the Motion test text on Screen test shows in full. New in the last update: a calmer design. Want the old one back? Open App > Customize and pick Classic under Design.";
+        public const string WhatsNew = "The Optimization check-up and Your PC now say whether each drive is an SSD or a hard drive, so you can see where games will load slowly. It only reads your drives and changes nothing.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
