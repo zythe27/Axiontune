@@ -3778,6 +3778,30 @@ namespace MouseSettingsApp
                 { r.GpuMemPct = 100.0 * m.Used / m.Total; r.GpuMem = (m.Used / 1073741824.0).ToString("0.0") + " of " + (m.Total / 1073741824.0).ToString("0.0") + " GB"; }
             }
         }
+        static readonly object gpuLock = new object();
+        // How busy the graphics card is, from Windows' own counters (any maker). -1 when Windows doesn't say.
+        public static double GpuUse()
+        {
+            lock (gpuLock)
+            {
+                if (tick++ == 0 || Environment.TickCount - lastRebuild > 20000) { lastRebuild = Environment.TickCount; Rebuild(); }
+                try
+                {
+                    if (gpuCounters.Count == 0) return -1;
+                    var per = new Dictionary<string, double>();
+                    for (int i = 0; i < gpuCounters.Count; i++)
+                    {
+                        var mm = Regex.Match(gpuNames[i], @"luid_\w+_\w+");
+                        string id = mm.Success ? mm.Value : "x"; double v = 0;
+                        try { v = gpuCounters[i].NextValue(); } catch { }
+                        per[id] = (per.ContainsKey(id) ? per[id] : 0) + v;
+                    }
+                    return Math.Min(100, per.Values.Max());   // the busiest adapter, not a sum with the built-in graphics
+                }
+                catch { return -1; }
+            }
+        }
+
         public static Live Read()
         {
             var r = new Live();
@@ -3787,23 +3811,7 @@ namespace MouseSettingsApp
                 r.Cpu = Math.Min(100, cpuCounter.NextValue());
             }
             catch { cpuCounter = null; }
-            if (tick++ == 0 || Environment.TickCount - lastRebuild > 20000) { lastRebuild = Environment.TickCount; Rebuild(); }
-            try
-            {
-                if (gpuCounters.Count > 0)
-                {
-                    var per = new Dictionary<string, double>();
-                    for (int i = 0; i < gpuCounters.Count; i++)
-                    {
-                        var mm = Regex.Match(gpuNames[i], @"luid_\w+_\w+");
-                        string id = mm.Success ? mm.Value : "x"; double v = 0;
-                        try { v = gpuCounters[i].NextValue(); } catch { }
-                        per[id] = (per.ContainsKey(id) ? per[id] : 0) + v;
-                    }
-                    r.Gpu = Math.Min(100, per.Values.Max());   // the busiest adapter, not a sum with the built-in graphics
-                }
-            }
-            catch { }
+            r.Gpu = GpuUse();
             try
             {
                 double best = double.NaN;
@@ -5844,10 +5852,12 @@ namespace MouseSettingsApp
             Parallel(users.Length, i =>
             {
                 int slot = i + 1;
-                if (Counter.Read("sh-" + slot) <= 0) { lock (seen) seen.Remove(slot); return; }   // not opted in
-                long sig = Counter.Read("ut-" + slot + "-0");
-                if (sig <= 0) { lock (seen) seen.Remove(slot); return; }                         // name taken off
                 Seen old; lock (seen) seen.TryGetValue(slot, out old);
+                long shown = Counter.Read("sh-" + slot);
+                if (shown == 0) { lock (seen) seen.Remove(slot); return; }                       // not opted in
+                long sig = shown < 0 ? -1 : Counter.Read("ut-" + slot + "-0");
+                if (sig == 0) { lock (seen) seen.Remove(slot); return; }                         // name taken off
+                if (sig < 0) { if (old != null) lock (users) users[i] = old.U; return; }         // couldn't read it now: keep who was there
                 if (old != null && old.Sig == sig && DateTime.UtcNow - old.When < maxAge) { lock (users) users[i] = old.U; }
                 else
                 {
@@ -7412,6 +7422,14 @@ namespace MouseSettingsApp
                             say("R\t" + (++n) + "\t" + gi + "\t" + oi);
                             if (oi != state) { SetMany(adapter, keys, opts[oi], opts[state]); state = oi; }
                             s = Measure(adapter, out gw, out net, out loss);
+                        }
+                        // The router doesn't answer pings (some never do), so there is nothing to compare: use the usual picks and say so.
+                        if (gi == 0 && oi == 0 && s >= 999)
+                        {
+                            var all = items.SelectMany(t => t.Item1.Select((k, i) => new { Key = k, To = t.Item3[t.Item2][i], From = t.Item3[0][i] })).ToList();
+                            if (!stopped()) SetMany(adapter, all.Select(x => x.Key).ToArray(), all.Select(x => x.To).ToArray(), all.Select(x => x.From).ToArray());
+                            say("X"); say("D");
+                            return 0;
                         }
                         score[oi] = new[] { s, gw, net, loss };
                         say("T\t" + gi + "\t" + oi + "\t" + Fmt(s) + "\t" + Fmt(gw) + "\t" + Fmt(net) + "\t" + loss);
@@ -11351,22 +11369,33 @@ namespace MouseSettingsApp
         public void ApplyToWindows(bool persist)
         {
             uint f = persist ? 3u : 2u; // SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
+            // Windows can hold values the sliders can't show (scroll "one screen at a time", a 480 ms double click). A slider
+            // that still stands where such a value put it wasn't moved, so that value is left alone.
+            var now = ReadFromWindows(); var fit = now.Normalized();
+            Func<Func<MouseState, int>, bool> keep = v => v(now) != v(fit) && v(fit) == v(this);
             Native.SpiSet(0x71, 0, (IntPtr)Clamp(Speed, 1, 20), f);
-            Native.SpiSet(0x20, (uint)DoubleClick, IntPtr.Zero, f);
-            Native.SpiSet(0x69, (uint)Wheel, IntPtr.Zero, f);
-            Native.SpiSet(0x6D, (uint)WheelChars, IntPtr.Zero, f);
+            if (!keep(s => s.DoubleClick)) Native.SpiSet(0x20, (uint)DoubleClick, IntPtr.Zero, f);
+            if (!keep(s => s.Wheel)) Native.SpiSet(0x69, (uint)Wheel, IntPtr.Zero, f);
+            if (!keep(s => s.WheelChars)) Native.SpiSet(0x6D, (uint)WheelChars, IntPtr.Zero, f);
             Native.SpiArr(0x04, 0, Precision ? new[] { 6, 10, 1 } : new[] { 0, 0, 0 }, f);
-            Native.SpiSet(0x5D, (uint)(Trails ? 7 : 0), IntPtr.Zero, f);
+            int trail = Get(0x5E);
+            Native.SpiSet(0x5D, (uint)(!Trails ? 0 : trail > 1 ? trail : 7), IntPtr.Zero, f);
             Native.SpiSet(0x21, (uint)(Swap ? 1 : 0), IntPtr.Zero, f);
             Native.SpiSet(0x60, (uint)(SnapToDefault ? 1 : 0), IntPtr.Zero, f);
             Native.SpiSet(0x1021, 0, (IntPtr)(Vanish ? 1 : 0), f);
             Native.SpiSet(0x101D, 0, (IntPtr)(Sonar ? 1 : 0), f);
             Native.SpiSet(0x101F, 0, (IntPtr)(ClickLock ? 1 : 0), f);
-            Native.SpiSet(0x67, (uint)HoverTime, IntPtr.Zero, f);              // SPI_SETMOUSEHOVERTIME
-            Native.SpiSet(0x1D, (uint)DblClickArea, IntPtr.Zero, f);           // SPI_SETDOUBLECLKWIDTH
-            Native.SpiSet(0x1E, (uint)DblClickArea, IntPtr.Zero, f);           // SPI_SETDOUBLECLKHEIGHT
-            Native.SpiSet(0x4C, (uint)DragDist, IntPtr.Zero, f);               // SPI_SETDRAGWIDTH
-            Native.SpiSet(0x4D, (uint)DragDist, IntPtr.Zero, f);               // SPI_SETDRAGHEIGHT
+            if (!keep(s => s.HoverTime)) Native.SpiSet(0x67, (uint)HoverTime, IntPtr.Zero, f);              // SPI_SETMOUSEHOVERTIME
+            if (!keep(s => s.DblClickArea))
+            {
+                Native.SpiSet(0x1D, (uint)DblClickArea, IntPtr.Zero, f);       // SPI_SETDOUBLECLKWIDTH
+                Native.SpiSet(0x1E, (uint)DblClickArea, IntPtr.Zero, f);       // SPI_SETDOUBLECLKHEIGHT
+            }
+            if (!keep(s => s.DragDist))
+            {
+                Native.SpiSet(0x4C, (uint)DragDist, IntPtr.Zero, f);           // SPI_SETDRAGWIDTH
+                Native.SpiSet(0x4D, (uint)DragDist, IntPtr.Zero, f);           // SPI_SETDRAGHEIGHT
+            }
             Native.SpiSet(0x1001, 0, (IntPtr)(FocusFollows ? 1 : 0), f);       // SPI_SETACTIVEWINDOWTRACKING
             Native.SpiSet(0x101B, 0, (IntPtr)(Shadow ? 1 : 0), f);             // SPI_SETCURSORSHADOW
             WriteScrollInactive(ScrollInactive);
@@ -11829,7 +11858,7 @@ namespace MouseSettingsApp
                     {
                         string n = o["Name"];
                         if (string.IsNullOrEmpty(n) || n.IndexOf("Basic", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Remote", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                        bool disc = n.IndexOf("NVIDIA", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0 || n.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0;
+                        bool disc = GameAdvisor.IsDiscrete(n);   // the card, not the processor's own graphics
                         if (best.Length == 0 || disc) best = n;
                         if (disc) break;
                     }
@@ -17364,7 +17393,8 @@ namespace MouseSettingsApp
     // ------------------------------------------------------------------ Main window
     class MainForm : Form
     {
-        MouseState baseline;          // what Windows has saved right now
+        MouseState baseline;          // what Windows has saved right now, as the sliders show it
+        MouseState baselineExact;     // the same, with the values the sliders can't show
         bool startHidden, loading, exiting, testOn, trayHintShown;
         public bool LaunchInstalledAfterExit, DeleteInstallAfterExit, OpenTaskAfterExit, OpenUserCopyAfterExit;
 
@@ -17453,7 +17483,7 @@ namespace MouseSettingsApp
             BuildTray();
             ResumeLayout(false);
 
-            baseline = MouseState.ReadFromWindows().Normalized();
+            baselineExact = MouseState.ReadFromWindows(); baseline = baselineExact.Normalized();
             ShowState(baseline);
             RebuildTrayMenu();
             RefreshAppPage();
@@ -20251,8 +20281,8 @@ namespace MouseSettingsApp
                     BackColor = sel ? Ui.Accent : Color.FromArgb(24, 24, 27), Size = new Size(w, ht), Cursor = Cursors.Hand
                 };
                 fm.Location = new Point(wa.X + (wa.Width - w) / 2, wa.Y + (wa.Height - ht) / 2);
-                var num = new Label { Text = (i + 1).ToString(), Font = new Font(Ui.Bold.FontFamily, 96f * s, FontStyle.Bold, GraphicsUnit.Pixel), ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, (int)(8 * s), w, (int)(150 * s)), UseMnemonic = false };
-                string name = !string.IsNullOrEmpty(m.Monitor) ? m.Monitor : "Display " + (i + 1);
+                var num = new Label { Text = m.Number.ToString(), Font = new Font(Ui.Bold.FontFamily, 96f * s, FontStyle.Bold, GraphicsUnit.Pixel), ForeColor = Color.White, TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, (int)(8 * s), w, (int)(150 * s)), UseMnemonic = false };
+                string name = !string.IsNullOrEmpty(m.Monitor) ? m.Monitor : "Display " + m.Number;
                 var info = new Label { Text = name + "\n" + m.Width + " × " + m.Height + (m.Hz > 0 ? "  ·  " + m.Hz + " Hz" : "") + (sel ? "  ·  picked" : ""), Font = new Font(Ui.Base.FontFamily, 17f * s, GraphicsUnit.Pixel), ForeColor = Color.FromArgb(230, 255, 255, 255), TextAlign = ContentAlignment.TopCenter, Bounds = new Rectangle(0, (int)(160 * s), w, (int)(76 * s)), UseMnemonic = false };
                 EventHandler pick = delegate { monTarget = idx; CloseIdentify(); ShowMonitorInfo(); MonPickChanged(); };
                 fm.Click += pick; num.Click += pick; info.Click += pick;
@@ -20657,7 +20687,8 @@ namespace MouseSettingsApp
                 monRevertTimer = new System.Windows.Forms.Timer { Interval = 1000 };
                 monRevertTimer.Tick += delegate { MonRevertTick(); };
             }
-            ShowConfirmBox("Keep " + what + "?", "", "Keep", () =>
+            // Never a message box here: it would hold up the 15 seconds, and a black screen would stay black.
+            ShowConfirmBar(() =>
             {
                 monRevertTimer.Stop();
                 monRevert = null;
@@ -20817,14 +20848,20 @@ namespace MouseSettingsApp
         {
             var m = MonPicked();
             if (m == null || hz == m.Hz) return;
-            // Picking a slower rate by hand: Auto would put it straight back, so it goes off.
+            // Picking a slower rate by hand: Auto would put it straight back, so it goes off (and on again if the rate isn't kept).
+            Action undo = null;
             if (Store.MonAuto && m.Rates.Count > 0 && hz < m.Rates.Max())
             {
                 try { Store.MonAuto = false; } catch { }
                 if (monAuto != null) { monFilling = true; monAuto.Checked = false; monFilling = false; }
+                undo = () =>
+                {
+                    Store.MonAuto = true;
+                    if (monAuto != null) { monFilling = true; monAuto.Checked = true; monFilling = false; }
+                };
             }
             string dev = m.Device; int w = m.NativeW, h = m.NativeH;
-            TryDisplayChange(hz + " Hz", () => Displays.SetMode(dev, w, h, hz));
+            TryDisplayChange(hz + " Hz", () => Displays.SetMode(dev, w, h, hz), undo);
         }
 
         void SetOrientation(int o)
@@ -21500,7 +21537,7 @@ namespace MouseSettingsApp
             return ok;
         }
 
-        List<KeyValuePair<Rectangle, List<KeyValuePair<byte, int>>>> osdUndoAll;   // every monitor's values before Best
+        List<KeyValuePair<string, List<KeyValuePair<byte, int>>>> osdUndoAll;   // every monitor's values before Best, by its Windows display name
 
         // Best settings: the pro plan on every monitor that answers over DDC/CI, then the sharpest resolution and
         // fastest refresh rate on every display. Undo puts every monitor back.
@@ -21519,8 +21556,8 @@ namespace MouseSettingsApp
                 osdNote.Text = "Setting the best settings...";
                 osdBusy = true;
                 int done = 0, failed = 0;
-                var undoAll = new List<KeyValuePair<Rectangle, List<KeyValuePair<byte, int>>>>();
-                var jobs = mons.Select(x => new { B = x.Screen.Bounds, Key = x.Monitor ?? x.Device }).ToList();
+                var undoAll = new List<KeyValuePair<string, List<KeyValuePair<byte, int>>>>();
+                var jobs = mons.Select(x => new { B = x.Screen.Bounds, Dev = x.Screen.DeviceName, Key = x.Monitor ?? x.Device }).ToList();
                 RunInBackground(() =>
                 {
                     // every monitor at the same time (each has its own wire), not one after another
@@ -21530,14 +21567,14 @@ namespace MouseSettingsApp
                         {
                             List<Ddc.Feature> list;
                             if (j.B == picked && pickedList.Count > 0) list = pickedList;
-                            else { list = CachedOsd(j.Key); if (list == null) { string model; list = Ddc.ReadMenu(j.B, j.Key, false, out model); } }
+                            else { list = jobs.Count(q => q.Key == j.Key) > 1 ? null : CachedOsd(j.Key); if (list == null)   /* two of the same model share a name: read each one */ { string model; list = Ddc.ReadMenu(j.B, j.Key, false, out model); } }
                             if (list == null || list.Count == 0) { lock (undoAll) failed++; return; }
                             List<KeyValuePair<byte, int>> undo;
                             bool okOne = ApplyProPlan(j.B, list, out undo);
                             lock (undoAll)
                             {
                                 if (!okOne) failed++;
-                                undoAll.Add(new KeyValuePair<Rectangle, List<KeyValuePair<byte, int>>>(j.B, undo));
+                                undoAll.Add(new KeyValuePair<string, List<KeyValuePair<byte, int>>>(j.Dev, undo));
                                 done++;
                             }
                         }
@@ -21570,11 +21607,14 @@ namespace MouseSettingsApp
                 {
                     try
                     {
+                        // where that monitor is now: Best settings can have changed its size, which moves the others
+                        var at = Screen.AllScreens.FirstOrDefault(x => x.DeviceName == mon.Key);
+                        if (at == null) continue;
                         // the color temperature first (it can reset the color gains), then everything else in one go
                         var first = mon.Value.Where(u => u.Key == 0x14).ToList();
-                        if (first.Count > 0) { Ddc.SetMany(mon.Key, first); Thread.Sleep(250); }
-                        Ddc.SetMany(mon.Key, mon.Value.Where(u => u.Key != 0x14).ToList());
-                        Ddc.Save(mon.Key);
+                        if (first.Count > 0) { Ddc.SetMany(at.Bounds, first); Thread.Sleep(250); }
+                        Ddc.SetMany(at.Bounds, mon.Value.Where(u => u.Key != 0x14).ToList());
+                        Ddc.Save(at.Bounds);
                     }
                     catch { }
                 }
@@ -23441,6 +23481,7 @@ namespace MouseSettingsApp
                     if (blocked && sets.Count > 0)
                     {
                         SetStatus(err);
+                        netTestSets = sets;
                         RunNetChange("Setting " + sets.Count + " settings without testing...",
                             () => NetTuner.Apply(sets.Select(c => new KeyValuePair<NetAdapter, NetProp>(c.Adapter, c.Prop)), p => sets.First(c => c.Prop == p).ToReg),
                             sets.Count, 1);
@@ -23493,7 +23534,7 @@ namespace MouseSettingsApp
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             int total = 0, at = 0, setting = -1, setDone = -1;
             string now = null, error = null, firstScore = null, firstGw = null, finalGw = null, firstNet = null, finalNet = null;
-            bool stoppedEarly = false, done = false;
+            bool stoppedEarly = false, done = false, noPing = false;
             var tried = new List<string[]>();
             var picked = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var raw in lines)
@@ -23507,6 +23548,7 @@ namespace MouseSettingsApp
                 else if (f[0] == "B" && f.Length > 2) picked[f[1]] = f[2];
                 else if (f[0] == "F" && f.Length > 3) { finalGw = f[2]; finalNet = f[3]; }
                 else if (f[0] == "S") stoppedEarly = true;
+                else if (f[0] == "X") noPing = true;
                 else if (f[0] == "D") done = true;
                 else if (f[0] == "E" && f.Length > 1) error = f[1];
             }
@@ -23515,6 +23557,7 @@ namespace MouseSettingsApp
             Func<NetTuner.TestItem, string, string> labelOf = (it, s) => { int i; return it != null && int.TryParse(s, out i) && i >= 0 && i < it.Labels.Count ? it.Labels[i] : s; };
             Func<string, string> ms = s => { double v; return double.TryParse(s, System.Globalization.NumberStyles.Float, inv, out v) && v >= 0 && v < 900 ? Ms(v) : "—"; };
 
+            netList.AutoScrollPosition = Point.Empty;
             netList.SuspendLayout();
             foreach (Control c in netList.Controls.Cast<Control>().ToList()) c.Dispose();
             netList.Controls.Clear();
@@ -23557,7 +23600,7 @@ namespace MouseSettingsApp
             else
             {
                 string setText = setDone > 0 ? "Set " + setDone + " setting" + (setDone == 1 ? "" : "s") + ". " : "";
-                string head = setText + (stoppedEarly ? "Stopped early: kept the fastest found so far." : total == 0 ? "Done." : done ? "Done: each tested setting is now on its fastest value (✓)." : "The test ended.");
+                string head = setText + (noPing ? "Your router doesn't answer pings, so the settings couldn't be compared. They're on Axiontune's usual picks instead." : stoppedEarly ? "Stopped early: kept the fastest found so far." : total == 0 ? "Done." : done ? "Done: each tested setting is now on its fastest value (✓)." : "The test ended.");
                 string gain = finalGw != null ? "  Router ping " + ms(firstGw) + " → " + ms(finalGw) + ", internet " + ms(firstNet) + " → " + ms(finalNet) + "." : "";
                 netInfo.Text = head + gain + " Undo puts back what you had. Check again shows every setting.";
                 SetStatus("Network test: " + head + gain);
@@ -23589,6 +23632,7 @@ namespace MouseSettingsApp
         void ShowNetwork()
         {
             netChanges = new List<NetChange>();
+            netList.AutoScrollPosition = Point.Empty;
             netList.SuspendLayout();
             foreach (Control c in netList.Controls.Cast<Control>().ToList()) c.Dispose();
             netList.Controls.Clear();
@@ -23718,6 +23762,7 @@ namespace MouseSettingsApp
                 };
                 Action fill = () =>
                 {
+                    rows.AutoScrollPosition = Point.Empty;
                     foreach (Control c in rows.Controls.Cast<Control>().ToList()) c.Dispose();
                     rows.Controls.Clear(); live.Clear(); picks.Clear(); recs.Clear();
                     var a = adapters[Math.Max(0, pick.SelectedIndex)];
@@ -23876,7 +23921,7 @@ namespace MouseSettingsApp
                 }
                 else
                 {
-                    int left = NetPicked().Count;
+                    int left = NetPicked().Count(c => netTestSets == null || netTestSets.Any(s => s.Adapter.Name == c.Adapter.Name && s.Prop.Keyword == c.Prop.Keyword));
                     SetStatus(left == 0 ? "Network settings set: " + (count == 1 ? "1 setting" : "all " + count + " settings") + " changed (without testing)." : (count - left) + " of " + count + " settings changed. The adapter refused the rest.");
                 }
             });
@@ -23909,6 +23954,7 @@ namespace MouseSettingsApp
         Label[] optStates;
         Label optInfo;
         Button optBestBtn, optUndoBtn;
+        Action optNext;
         bool optFilling, optBusy;
 
         void BuildOptPage(Panel p)
@@ -23938,9 +23984,10 @@ namespace MouseSettingsApp
                 optSwitches[i] = sw; optStates[i] = st;
                 sw.CheckedChanged += delegate
                 {
-                    if (optFilling || optBusy) return;
+                    if (optFilling) return;
                     bool on = sw.Checked;
-                    RunOpt(() => WinOpt.Change(it, on), it.Name + (on ? " on." : " off.") + " Restart your game to feel it.");
+                    Action go = () => RunOpt(() => WinOpt.Change(it, on), it.Name + (on ? " on." : " off.") + " Restart your game to feel it.");
+                    if (optBusy) optNext = go; else go();   // flipped while the switches were being read: right after
                 };
             }
             int by = 492;
@@ -24020,6 +24067,7 @@ namespace MouseSettingsApp
             }, () =>
             {
                 optBusy = false;
+                if (optNext != null) { var next = optNext; optNext = null; next(); return; }
                 optFilling = true;
                 int good = 0, have = 0;
                 for (int i = 0; i < items.Length; i++)
@@ -24163,6 +24211,8 @@ namespace MouseSettingsApp
         void FillStartup(List<PcTune.Startup> apps)
         {
             pcFilling = true;
+            var pcAt = pcList.AutoScrollPosition;
+            pcList.AutoScrollPosition = Point.Empty;
             pcList.SuspendLayout();
             foreach (Control c in pcList.Controls.Cast<Control>().ToList()) c.Dispose();
             pcList.Controls.Clear();
@@ -24189,6 +24239,7 @@ namespace MouseSettingsApp
                 };
             }
             pcList.ResumeLayout();
+            pcList.AutoScrollPosition = new Point(0, -pcAt.Y);
             pcFilling = false;
         }
 
@@ -24371,7 +24422,7 @@ namespace MouseSettingsApp
                             {
                                 int days = (int)(DateTime.Now - d.Date).TotalDays;
                                 verdict = days > 180 ? "Your graphics driver is " + days / 30 + " months old. Check the vendor page for a newer one."
-                                                     : "Your graphics driver is recent (" + (days < 60 ? days + " days" : days / 30 + " months") + " old) ✓";
+                                                     : "Your graphics driver is recent (" + (days < 60 ? days + (days == 1 ? " day" : " days") : days / 30 + " months") + " old) ✓";
                             }
                         }
                     }
@@ -24473,6 +24524,8 @@ namespace MouseSettingsApp
             {
                 acBusy = false;
                 acFilling = true;
+                var acAt = acList.AutoScrollPosition;
+                acList.AutoScrollPosition = Point.Empty;
                 acList.SuspendLayout();
                 foreach (Control c in acList.Controls.Cast<Control>().ToList()) c.Dispose();
                 acList.Controls.Clear();
@@ -24497,6 +24550,7 @@ namespace MouseSettingsApp
                 }
                 if (shown == 0) acList.Controls.Add(new Label { Text = "Discord isn't on this PC. Browsers are on the Apps tab.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 4), Size = new Size(640, 40), UseMnemonic = false });
                 acList.ResumeLayout();
+                acList.AutoScrollPosition = new Point(0, -acAt.Y);
                 acFilling = false;
                 acAllBtn.Enabled = bad > 0;
                 acUndoBtn.Enabled = backup;
@@ -25488,7 +25542,7 @@ namespace MouseSettingsApp
             {
                 stBusy = false;
                 stTestBtn.Enabled = true;
-                if (sp == null || sp.UpKbps <= 0) { stNote.Text = "The test couldn't reach the internet. Check your connection and try again."; ShowStream(); return; }
+                if (sp == null || sp.UpKbps <= 0) { ShowStream(); stNote.Text = "The test couldn't reach the internet. Check your connection and try again."; return; }
                 try { Store.StreamUp = sp.UpKbps; Store.StreamDown = sp.DownKbps; Store.StreamPing = sp.PingMs; Store.StreamWhen = DateTime.Now.ToString("MMM d, h:mm tt"); Store.StreamTestDay = int.Parse(DateTime.Now.ToString("yyyyMMdd")); } catch { }
                 stApplied = false;
                 ShowStream();
@@ -26603,7 +26657,7 @@ namespace MouseSettingsApp
             if (guBusy || guVal[0] == null) return;
             guBusy = true;
             GpuTune.Info r = null;
-            RunInBackground(() => { try { r = GpuTune.Read(); } catch { } }, () =>
+            RunInBackground(() => { try { r = GpuTune.Read(); if (double.IsNaN(r.Usage)) { double use = YourPc.GpuUse(); if (use >= 0) r.Usage = use; } } catch { } }, () =>
             {
                 guBusy = false;
                 if (r == null) return;
@@ -27386,8 +27440,10 @@ namespace MouseSettingsApp
         {
             comNames = names;
             if (comUser != null && names != null) { var still = names.FirstOrDefault(x => x.Name == comUser.Name); if (still != null) { ShowCommunityUser(still); return; } }
+            var comAt = comUser == null ? comBody.AutoScrollPosition : Point.Empty;   // the list fills in while you read it: stay at the same place
             comUser = null;
             names = names == null ? new List<Community.User>() : new List<Community.User>(names);
+            comBody.AutoScrollPosition = Point.Empty;
             comBody.SuspendLayout();
             foreach (Control c in comBody.Controls.Cast<Control>().ToList()) { comBody.Controls.Remove(c); c.Dispose(); }
             int y = 0;
@@ -27420,6 +27476,7 @@ namespace MouseSettingsApp
             }
             comBody.Controls.Add(new Label { Text = " ", Location = new Point(0, y + 10), Size = new Size(10, 10) });   // keeps a little room under the last row
             comBody.ResumeLayout();
+            comBody.AutoScrollPosition = new Point(0, -comAt.Y);
         }
 
         // "Use their settings": sets this PC's mouse to a member's shared DPI and polling rate (asks first; the mouse's own limits apply).
@@ -27472,6 +27529,7 @@ namespace MouseSettingsApp
         void ShowCommunityUser(Community.User u)
         {
             comUser = u;
+            comBody.AutoScrollPosition = Point.Empty;
             comBody.SuspendLayout();
             foreach (Control c in comBody.Controls.Cast<Control>().ToList()) { comBody.Controls.Remove(c); c.Dispose(); }
             var back = Ui.MakeButton("‹  Back", new Rectangle(0, 0, 110, 34), false);
@@ -28610,14 +28668,14 @@ namespace MouseSettingsApp
             {
                 var s = ReadUI();
                 s.ApplyToWindows(true);
-                baseline = s;
+                baseline = s; baselineExact = MouseState.ReadFromWindows();
                 UpdateButtons();
                 SetStatus("Saved! Your mouse will stay like this, even after a restart.");
             };
             undoBtn.Click += delegate
             {
                 saveTimer.Stop();
-                baseline.ApplyToWindows(true);
+                baselineExact.ApplyToWindows(true);
                 ShowState(baseline);
                 UpdateButtons();
                 SetStatus("Changes undone. Back to how it was when you opened Axiontune.");
@@ -28958,7 +29016,12 @@ namespace MouseSettingsApp
                 if (auto) { if (c.Location != z.Location) c.Location = z.Location; }
                 else if (c.Bounds != z) c.Bounds = z;
             }
+            // Places are counted from the top of the list, so a scrolled one goes to the top while its parts are placed.
+            var sc = c as ScrollableControl;
+            var at = sc != null && sc.AutoScroll ? sc.AutoScrollPosition : Point.Empty;
+            if (at != Point.Empty) sc.AutoScrollPosition = Point.Empty;
             foreach (Control k in c.Controls) ZoomTree(k, false);
+            if (at != Point.Empty) sc.AutoScrollPosition = new Point(-at.X, -at.Y);
         }
 
         // The sidebar and the tab bar keep their own width: only the pages stretch sideways.
@@ -28981,7 +29044,10 @@ namespace MouseSettingsApp
         void Place(Control c, Rectangle r)
         {
             zoomBase[c] = r;
-            c.Bounds = UnderTitle(c, r, NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r));
+            var z = UnderTitle(c, r, NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r));
+            var sc = c.Parent as ScrollableControl;
+            if (sc != null && sc.AutoScroll && c.Dock == DockStyle.None) z.Offset(sc.AutoScrollPosition);   // the page is scrolled: its parts sit that much higher
+            c.Bounds = z;
         }
         void PlaceX(Control c, int x) { Rectangle r; if (!zoomBase.TryGetValue(c, out r)) r = c.Bounds; r.X = x; Place(c, r); }
         void PlaceX(Control c, int x, int y) { Rectangle r; if (!zoomBase.TryGetValue(c, out r)) r = c.Bounds; r.X = x; r.Y = y; Place(c, r); }
@@ -31121,13 +31187,17 @@ namespace MouseSettingsApp
 #if STORE
             string ask = string.IsNullOrEmpty(text) ? title : title + "\r\n\r\n" + text;
             if (MessageBox.Show(this, ask, "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK && onYes != null) onYes();
-            return;
 #else
+            ShowConfirmBar(onYes);
+            SetStatus(title + "  Click Confirm (bottom right) to go ahead.");
+#endif
+        }
+
+        void ShowConfirmBar(Action onYes)
+        {
             pendingConfirm = onYes;
             confirmBtn.Visible = confirmCancelBtn.Visible = true;
             confirmBtn.BringToFront(); confirmCancelBtn.BringToFront();
-            SetStatus(title + "  Click Confirm (bottom right) to go ahead.");
-#endif
         }
 
         void CloseConfirmBox()
@@ -31482,7 +31552,7 @@ namespace MouseSettingsApp
         {
             if (!Visible)
             {
-                baseline = MouseState.ReadFromWindows().Normalized();
+                baselineExact = MouseState.ReadFromWindows(); baseline = baselineExact.Normalized();
                 ShowState(baseline);
                 RefreshAppPage();
             }
@@ -31504,6 +31574,7 @@ namespace MouseSettingsApp
             if (e.CloseReason != CloseReason.UserClosing && !exiting) return;
 
             if (saveTimer != null && saveTimer.Enabled) SaveNow();
+            if (exiting || !Store.TrayMode) MonRevertNow();   // closed before a display change was kept: put it back
 
             if (!exiting && Store.TrayMode)
             {
@@ -31532,9 +31603,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.125";
+        public const string Version = "2.0.126";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Community: your keyboard now shows without opening the Keyboard tab first, and a mouse no longer shows as a keyboard.";
+        public const string WhatsNew = "Fixes from a scan of every tab: display changes go back by themselves if you don't keep them, lists stay in place when you scroll, network test and ping window with routers that don't answer pings, game settings, mouse Undo and more.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -32392,6 +32463,7 @@ namespace MouseSettingsApp
         readonly object lk = new object();
         string gateway;
         int spikes, sent, lost;
+        bool homeAnswers;
         string lastSpike = "";
         double downMbps, upMbps;
         long lastRx = -1, lastTx = -1; int lastTick;
@@ -32487,6 +32559,8 @@ namespace MouseSettingsApp
             int net = PingOnce(Net);
             lock (lk)
             {
+                // a router that has never answered is one that ignores pings, not one that loses them
+                if (home >= 0) homeAnswers = true; else if (!homeAnswers) home = -2;
                 int baseMs = Baseline();
                 homeMs.Add(home); netMs.Add(net);
                 while (netMs.Count > Keep) { netMs.RemoveAt(0); homeMs.RemoveAt(0); }
@@ -32498,7 +32572,7 @@ namespace MouseSettingsApp
                     spikes++;
                     bool homeBad = home == -1 || (home >= 0 && home >= 30);
                     lastSpike = DateTime.Now.ToString("HH:mm:ss") + (net < 0 ? " ping lost" : " " + net + " ms") +
-                                (homeBad ? ": your router was slow too, so it's your home network (Wi-Fi or cable)." : ": your router was fine, so it's your internet provider or the server.");
+                                (home == -2 ? ". Your router doesn't answer pings, so this can't tell where it was." : homeBad ? ": your router was slow too, so it's your home network (Wi-Fi or cable)." : ": your router was fine, so it's your internet provider or the server.");
                 }
             }
             ReadSpeed();
@@ -32705,7 +32779,7 @@ namespace MouseSettingsApp
         public class Setup
         {
             public string Gpu = "Unknown graphics card", Cpu = "Unknown processor";
-            public long VramMb; public int Cores; public double RamGb; public int Width, Height, Hz;
+            public long VramMb; public int Cores; public double RamGb; public int Width, Height, Hz, MaxHz;   // MaxHz: the fastest at this resolution
             public bool Nvidia, Amd, Intel, Rtx, Arc, Integrated;
             public int Tier;   // 0 entry, 1 mid, 2 high, 3 top
             public string TierName { get { return new[] { "Entry", "Mid-range", "High-end", "Top-end" }[Tier]; } }
@@ -32782,7 +32856,9 @@ namespace MouseSettingsApp
             try
             {
                 var dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-                if (EnumDisplaySettings(null, -1, ref dm)) { s.Width = dm.dmPelsWidth; s.Height = dm.dmPelsHeight; s.Hz = dm.dmDisplayFrequency; }
+                if (EnumDisplaySettings(null, -1, ref dm)) { s.Width = dm.dmPelsWidth; s.Height = dm.dmPelsHeight; s.Hz = s.MaxHz = dm.dmDisplayFrequency; }
+                for (int i = 0; EnumDisplaySettings(null, i, ref dm); i++)
+                    if (dm.dmPelsWidth == s.Width && dm.dmPelsHeight == s.Height && dm.dmDisplayFrequency > s.MaxHz) s.MaxHz = dm.dmDisplayFrequency;
             }
             catch { }
             if (s.Width == 0) { var b = Screen.PrimaryScreen.Bounds; s.Width = b.Width; s.Height = b.Height; }
@@ -32810,6 +32886,7 @@ namespace MouseSettingsApp
                 int cls9 = int.Parse(r.Groups[3].Value);                              // the 9000 series counts in tens: 9070 -> 7, 9060 -> 6
                 if (gen == 9 && cls == 0) t = cls9 >= 7 ? 3 : cls9 >= 6 ? 2 : 1;
             }
+            else if (Regex.IsMatch(g, @"rx\s*[45]\d0\b")) t = Regex.IsMatch(g, @"rx\s*[45][789]0\b") ? 1 : 0;   // RX 470 to 590: 8 GB, but an older mid-range card
             else if (a.Success) t = int.Parse(a.Groups[1].Value) >= 7 ? 2 : 1;
             else t = s.VramMb >= 12000 ? 3 : s.VramMb >= 8000 ? 2 : s.VramMb >= 4000 ? 1 : 0;
             if (s.RamGb > 0 && s.RamGb < 12 && t > 1) t = 1;    // little memory holds a strong card back
@@ -32822,7 +32899,8 @@ namespace MouseSettingsApp
         {
             var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             if (deep) { try { foreach (var n in DeepGames()) names.Add(n); } catch { } }   // "Find missing games": also look in every launcher's own records and game folders
-            try { foreach (var n in SteamGames()) names.Add(n); } catch { }
+            var steam = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try { foreach (var n in SteamGames()) { names.Add(n); steam.Add(n.Trim()); } } catch { }
             try { foreach (var n in EpicGames()) names.Add(n); } catch { }
             try { foreach (var gm in GameNet.Games) if (gm.Paths.Any(IsReal)) names.Add(gm.Name); } catch { }
             try { foreach (var n in WindowsGameList()) names.Add(n); } catch { }
@@ -32836,7 +32914,8 @@ namespace MouseSettingsApp
                 string n = raw, k = GameKey(n);
                 if (Regex.IsMatch(k, @"^(mw\d+|cod\d*|bo\d+|blackops\d*|warzone)$")) { n = "Call of Duty"; k = GameKey(n); }   // Call of Duty's own folder names
                 if (k.Length == 0) continue;
-                if (kept.Any(o => o.Value == k || (o.Value.Length >= 6 && k.Contains(o.Value)) || (k.Length >= 6 && o.Value.Contains(k)) || (k.Length >= 4 && o.Value.StartsWith(k)))) continue;
+                // two games Steam lists are two games ("Portal" and "Portal 2"), however alike their names are
+                if (kept.Any(o => o.Value == k || !(steam.Contains(raw) && steam.Contains(o.Key)) && ((o.Value.Length >= 6 && k.Contains(o.Value)) || (k.Length >= 6 && o.Value.Contains(k)) || (k.Length >= 4 && o.Value.StartsWith(k))))) continue;
                 kept.Add(new KeyValuePair<string, string>(n, k));
             }
             return kept.Select(x => x.Key).ToList();
@@ -33254,6 +33333,8 @@ namespace MouseSettingsApp
             if ((attr & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attr & ~FileAttributes.ReadOnly);
             string text; Encoding enc;
             using (var r = new StreamReader(path, new UTF8Encoding(false), true)) { text = r.ReadToEnd(); enc = r.CurrentEncoding; }
+            // letters that aren't UTF-8 (an older game's file): byte for byte, so none of them is damaged
+            if (text.IndexOf('\uFFFD') >= 0) { enc = Encoding.GetEncoding(28591); text = File.ReadAllText(path, enc); }
             int changed = 0;
             foreach (var kv in rules)
             {
@@ -33300,9 +33381,10 @@ namespace MouseSettingsApp
                 File.WriteAllText(tmp, text, enc);
                 File.Replace(tmp, path, null);
                 // check it really stuck: read the file back and compare with what was written
-                string back; using (var r2 = new StreamReader(path, new UTF8Encoding(false), true)) back = r2.ReadToEnd();
+                string back; using (var r2 = new StreamReader(path, enc, true)) back = r2.ReadToEnd();
                 if (back != text) throw new IOException("the file didn't keep the change (is the game still open?)");
             }
+            if ((attr & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attr);   // a file you locked stays locked
             return changed;
         }
 
@@ -33454,8 +33536,12 @@ namespace MouseSettingsApp
         public static void RestoreUnreal(string path)
         {
             string backup = path + ".axiontune-backup";
+            // a locked (read-only) file can't be written over or deleted, and its copy is locked too
+            var attr = File.GetAttributes(backup);
+            foreach (var f in new[] { path, backup }) if (File.Exists(f)) File.SetAttributes(f, File.GetAttributes(f) & ~FileAttributes.ReadOnly);
             File.Copy(backup, path, true);
             File.Delete(backup);
+            File.SetAttributes(path, attr);
         }
 
         // ---- the advice
@@ -33471,10 +33557,10 @@ namespace MouseSettingsApp
 
             sb.Append(game == null ? "Settings for any game\r\n" : game + "\r\n");
             row("Display mode", "Fullscreen (exclusive if offered), lowest input lag");
-            row("Resolution", s.Width > 0 ? s.Width + " × " + s.Height + " (your monitor's own)" : "your monitor's own");
-            row("Refresh rate", s.Hz > 1 ? s.Hz + " Hz (the highest your monitor does)" : "the highest your monitor does");
+            row("Resolution", s.Width > 0 ? s.Width + " × " + s.Height + " (what your monitor is set to)" : "your monitor's own");
+            row("Refresh rate", s.Hz > 1 ? s.MaxHz + " Hz (the highest your monitor does)" + (s.MaxHz > s.Hz + 1 ? ". Windows is at " + s.Hz + " Hz now: the Monitor tab can raise it" : "") : "the highest your monitor does");
             row("V-Sync", "Off");
-            row("Frame cap", s.Hz > 1 ? "Off, or " + Displays.VrrCap(s.Hz) + " FPS if you use G-Sync/FreeSync (stays inside its range)" : "Off, or a little below your refresh rate with G-Sync/FreeSync");
+            row("Frame cap", s.Hz > 1 ? "Off, or " + Displays.VrrCap(s.MaxHz) + " FPS if you use G-Sync/FreeSync (stays inside its range)" : "Off, or a little below your refresh rate with G-Sync/FreeSync");
             row("Low latency", latency);
             row("Upscaling", up);
             row("Textures", tex + (s.VramMb > 0 ? "  (" + Math.Round(s.VramMb / 1024.0) + " GB on the card)" : ""));
@@ -33503,14 +33589,14 @@ namespace MouseSettingsApp
             else if (g.Contains("apex")) { t.Add("Adaptive resolution FPS target: 0 (off)"); t.Add("Texture streaming budget: " + (s.VramMb >= 8000 ? "High" : "Medium")); t.Add("Model detail: Low; Ragdolls: Low"); }
             else if (g.Contains("overwatch")) { t.Add("Reduce buffering: On"); t.Add("Render scale: 100%"); t.Add("Local fog detail: Low"); }
             else if (g.Contains("rainbow six")) { t.Add("Use the Vulkan version if it runs better for you"); t.Add("Render scaling: 100"); t.Add("LOD quality: Medium"); }
-            else if (g.Contains("league of legends")) { t.Add("Frame rate cap: Uncapped or " + (s.Hz > 1 ? s.Hz * 2 + "" : "240")); t.Add("Wait for vertical sync: Off"); }
+            else if (g.Contains("league of legends")) { t.Add("Frame rate cap: Uncapped or " + (s.Hz > 1 ? s.MaxHz * 2 + "" : "240")); t.Add("Wait for vertical sync: Off"); }
             else if (g.Contains("warframe")) { t.Add("Dynamic resolution / upscaling: " + (s.Tier >= 2 ? "Quality" : "Balanced")); t.Add("Particle quality: " + (s.Tier >= 2 ? "Medium" : "Low")); t.Add("Vertical sync: Off; frame limit: your refresh rate"); }
             else if (g.Contains("roblox")) { t.Add("Graphics mode: Manual, quality " + new[] { "3", "5", "7", "9" }[s.Tier]); }
             else if (g.Contains("rust")) { t.Add("Graphics quality: " + new[] { "1", "2", "3", "4" }[s.Tier]); t.Add("Grass displacement and shadows: Off"); }
             else if (g.Contains("battlefield")) { t.Add("Future frame rendering: On"); t.Add("Terrain and mesh quality: Low"); }
             else if (g.Contains("deadlock")) { t.Add("Boost player contrast / Low latency: On"); }
             else if (g.Contains("dota")) { t.Add("Rendering API: Vulkan or DirectX 11, whichever runs smoother"); t.Add("Game screen render quality: " + new[] { "Low", "Medium", "High", "High" }[s.Tier]); t.Add("Vertical sync: Off"); }
-            else if (g.Contains("rocket league")) { t.Add("Render quality: " + new[] { "Performance", "Quality", "High Quality", "High Quality" }[s.Tier]); t.Add("Frame rate cap: " + (s.Hz > 1 ? s.Hz + " or higher" : "Uncapped")); t.Add("Bloom and ambient occlusion: Off"); }
+            else if (g.Contains("rocket league")) { t.Add("Render quality: " + new[] { "Performance", "Quality", "High Quality", "High Quality" }[s.Tier]); t.Add("Frame rate cap: " + (s.Hz > 1 ? s.MaxHz + " or higher" : "Uncapped")); t.Add("Bloom and ambient occlusion: Off"); }
             else if (g.Contains("pubg")) { t.Add("Anti-aliasing: Medium; Post-processing: Very Low"); t.Add("Shadows and effects: Low"); t.Add("Foliage: Very Low (it also makes players easier to see)"); }
             else if (g.Contains("marvel rivals")) { t.Add("Graphics preset: " + new[] { "Low", "Medium", "High", "High" }[s.Tier]); t.Add("Frame generation: Off (it adds delay)"); t.Add("Reduce latency: On if you have it"); }
             else if (g.Contains("dead by daylight")) { t.Add("Frame rate limit: your screen's refresh rate"); t.Add("Shadow and post-process quality: Low"); }
@@ -33628,10 +33714,11 @@ namespace MouseSettingsApp
                     try { found = GameAdvisor.UnrealConfigs(); } catch { found = new Dictionary<string, string>(); }
                     // an Unreal settings folder ("FortniteGame") goes with the installed game it belongs to, else it's listed on its own
                     Func<string, string> norm = GameAdvisor.GameKey;
-                    foreach (var kv in found)
+                    // the closest name last, so it wins when two files fit one game ("Skyrim" and "Skyrim Special Edition")
+                    foreach (var kv in found.OrderBy(x => games.Any(gm => norm(gm) == norm(x.Key)) ? 1 : 0).ThenBy(x => norm(x.Key).Length))
                     {
                         string k = norm(kv.Key);
-                        string match = k.Length < 3 ? null : games.FirstOrDefault(gm => { string n = norm(gm); return n == k || (n.Length >= 4 && (n.Contains(k) || k.Contains(n))); });
+                        string match = k.Length < 3 ? null : games.FirstOrDefault(gm => norm(gm) == k) ?? games.FirstOrDefault(gm => { string n = norm(gm); return n == k || (n.Length >= 4 && (n.Contains(k) || k.Contains(n))); });
                         if (match == null) continue;   // a settings file alone is not an installed game (uninstalled games leave them behind)
                         configs[match] = kv.Value;
                     }
@@ -33726,6 +33813,8 @@ namespace MouseSettingsApp
             if (s == null) return;
             var can = (list != null ? list.Names : configs.Keys.ToList()).Where(g => configs.ContainsKey(g)).ToList();
             if (can.Count == 0) { note.Text = "None of your games can be set by Axiontune: click one for the settings to pick in its menu."; return; }
+            string open = GameNet.OpenGame();
+            if (open != null) { note.Text = "Close " + open + " first: a game saves its own settings over these when it quits."; return; }
             string names = string.Join(", ", can.Take(6).ToArray()) + (can.Count > 6 ? " and " + (can.Count - 6) + " more" : "");
             if (MessageBox.Show(TopLevelControl, "Set the graphics of " + can.Count + " game" + (can.Count == 1 ? "" : "s") + " for this PC?\n\n" + names + "\n\nClose your games first. Axiontune keeps a copy of each settings file, so Put back all undoes it.", "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             int done = 0, changed = 0, same = 0;
