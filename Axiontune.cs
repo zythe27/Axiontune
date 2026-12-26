@@ -3587,12 +3587,12 @@ namespace MouseSettingsApp
         }
         protected override void Dispose(bool d) { if (d && anim != null) anim.Dispose(); base.Dispose(d); }
         public UsageBar() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); BackColor = Ui.Surface; }
-        public static Color Heat(double v) { return v >= 90 ? Color.FromArgb(226, 84, 70) : v >= 75 ? Color.FromArgb(235, 160, 50) : Ui.Accent; }
+        public static Color Heat(double v) { return v >= 90 ? Color.FromArgb(226, 84, 70) : v >= 75 ? Color.FromArgb(235, 160, 50) : Ui.Modern ? Ui.Mix(Ui.Text, Ui.Surface, 0.22) : Ui.Accent; }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics; g.Clear(BackColor);
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            int h = Math.Min(Height - 1, Math.Max(6, Height * 2 / 3)), top = (Height - h) / 2;
+            int h = Ui.Modern ? Math.Max(4, Height * 2 / 5) : Math.Min(Height - 1, Math.Max(6, Height * 2 / 3)), top = (Height - h) / 2;
             var track = new Rectangle(0, top, Width - 1, h);
             using (var p = Ui.Round(track, h / 2f))
             using (var b = new SolidBrush(Ui.Mix(Ui.Surface, Ui.ButtonBorder, 0.6))) g.FillPath(b, p);
@@ -3600,7 +3600,7 @@ namespace MouseSettingsApp
             {
                 int w = Math.Max(h, (int)Math.Round((Width - 1) * Math.Min(100, shown) / 100.0));
                 using (var p = Ui.Round(new Rectangle(0, top, w, h), h / 2f))
-                using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, top, Math.Max(w, 2), h), Ui.Mix(Heat(shown), Color.White, 0.25), Heat(shown), 0f)) g.FillPath(b, p);
+                using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(new Rectangle(0, top, Math.Max(w, 2), h), Ui.Mix(Heat(shown), Color.White, Ui.Modern ? 0 : 0.25), Heat(shown), 0f)) g.FillPath(b, p);
             }
         }
     }
@@ -3634,18 +3634,36 @@ namespace MouseSettingsApp
             int W = (int)Math.Round(Width / z), H = (int)Math.Round(Height / z);
             if (big == null) big = new Font(Ui.FontName, 22F, FontStyle.Bold);
             var box = new Rectangle(0, 0, W - 1, H - 1);
-            using (var p = Ui.Cut(box, 12, 12))
+            if (Ui.Modern) using (var p = Ui.Round(box, 10)) using (var b = new SolidBrush(Ui.Mix(Ui.Surface, Ui.Dark ? Ui.ButtonBg : Color.White, Ui.Dark ? 0.45 : 0.8))) g.FillPath(b, p);
+            else using (var p = Ui.Cut(box, 12, 12))
             {
                 using (var b = new SolidBrush(Ui.Mix(Ui.Surface, Ui.Page, Ui.Dark ? 0.35 : 0.7))) g.FillPath(b, p);
                 using (var pen = new Pen(Ui.Mix(Ui.Surface, Ui.ButtonBorder, 0.55))) g.DrawPath(pen, p);
             }
-            Ui.LightLine(g, 14, box.Right - 14, 0.5f, 1.4f, 190);
+            if (!Ui.Modern) Ui.LightLine(g, 14, box.Right - 14, 0.5f, 1.4f, 190);
             bool ok = target >= 0;
             Color heat = ok ? UsageBar.Heat(shown) : Ui.Muted;
             var fl = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.Left;
-            Ui.DrawText(g, Caption.ToUpperInvariant(), Ui.Small, new Rectangle(12, 6, W - 24, 20), Ui.Muted, fl);
+            Ui.DrawText(g, Ui.Modern ? Caption : Caption.ToUpperInvariant(), Ui.Small, new Rectangle(12, 6, W - 24, 20), Ui.Muted, fl);
             Ui.DrawText(g, ok ? Math.Round(shown) + "%" : "n/a", big, new Rectangle(12, 26, W - 24, 38), ok ? Ui.Text : Ui.Muted, fl);
             Ui.DrawText(g, Sub, Ui.Small, new Rectangle(12, 64, W - 24, 20), Ui.Muted, fl);
+            if (Ui.Modern)
+            {
+                // the last minute fills the foot of the tile
+                float top = 84, foot = H - 1;
+                if (ok && hist.Count > 1)
+                {
+                    var ln = new List<PointF>();
+                    for (int i = 0; i < hist.Count; i++) ln.Add(new PointF(W - 1 - (hist.Count - 1 - i) * ((W - 1) / 59f), foot - 3 - Math.Min(100f, hist[i]) / 100f * (foot - top - 6)));
+                    var area = new List<PointF>(ln); area.Add(new PointF(ln[ln.Count - 1].X, foot)); area.Add(new PointF(ln[0].X, foot));
+                    var clip = g.Clip;
+                    using (var p = Ui.Round(box, 10)) g.SetClip(p, System.Drawing.Drawing2D.CombineMode.Intersect);
+                    using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(0, top - 1, W, foot - top + 2), Color.FromArgb(70, heat), Color.FromArgb(8, heat), 90f)) g.FillPolygon(b, area.ToArray());
+                    using (var pen = new Pen(heat, 1.6f) { LineJoin = System.Drawing.Drawing2D.LineJoin.Round }) g.DrawLines(pen, ln.ToArray());
+                    g.Clip = clip;
+                }
+                return;
+            }
             // the last minute as a soft filled graph
             var gr = new Rectangle(12, 86, W - 25, 20);
             if (ok && hist.Count > 1)
@@ -12548,6 +12566,7 @@ namespace MouseSettingsApp
         // before 2.0 the 0 meant rounded, so everyone on the old default gets the new angled look),
         // app size (0 = 100%, 1 = 90%, 2 = 115%, 3 = 130%).
         public static int UiFont { get { return GetInt("uifont"); } set { SetInt("uifont", value); } }
+        public static int Design { get { return GetInt("design"); } set { SetInt("design", value); } }   // 0 new, 1 classic
         public static int Corners { get { return GetInt("corners"); } set { SetInt("corners", value); } }
         public static int UiSize { get { return GetInt("uisize"); } set { SetInt("uisize", value); } }
         // Background tab: style (0 off), where (0 sidebar, 1 whole window), speed and strength (0-2, 1 = middle),
@@ -13232,6 +13251,15 @@ namespace MouseSettingsApp
             SidebarTitle = light ? Color.FromArgb(15, 23, 42) : Color.White;
             // Dark: the sidebar and the window around the card are one deep color, so the card stands out.
             Canvas = Dark ? (light ? Color.FromArgb(9, 9, 12) : Sidebar) : Color.FromArgb(236, 239, 244);
+            if (Modern && !Galaxy && i != 7)   // Silver keeps its light sidebar
+            {
+                // One quiet neutral for the sidebar, the page color for the rest of the window: the app color is only for what you can act on.
+                Sidebar = Dark ? Color.FromArgb(12, 13, 16) : Color.FromArgb(240, 241, 244);
+                SidebarHover = Mix(Sidebar, Dark ? Color.White : Color.Black, 0.05);
+                SidebarText = Dark ? Color.FromArgb(178, 182, 192) : Color.FromArgb(70, 75, 86);
+                SidebarTitle = Text;
+            }
+            if (Modern) Canvas = Page;
             Canvas = Color.FromArgb(Canvas.R, Canvas.G, Canvas.B < 255 ? Canvas.B + 1 : Canvas.B - 1);
         }
 
@@ -13291,19 +13319,39 @@ namespace MouseSettingsApp
                 ToggleOff = Color.FromArgb(203, 213, 225); ToggleOffDisabled = Color.FromArgb(226, 232, 240);
                 BodyText = Color.FromArgb(55, 65, 81); Danger = Color.FromArgb(185, 28, 28); GoodBg = Color.FromArgb(187, 247, 208);
             }
+            if (Modern && !galaxy)
+            {
+                if (dark)
+                {
+                    Page = Color.FromArgb(18, 19, 23); Surface = Color.FromArgb(26, 28, 33); Text = Color.FromArgb(240, 241, 244); Muted = Color.FromArgb(146, 150, 161);
+                    ButtonBg = Color.FromArgb(38, 41, 48); ButtonText = Color.FromArgb(232, 234, 238); ButtonBorder = Color.FromArgb(39, 42, 49);
+                    Gray = Color.FromArgb(44, 47, 55); Border = Color.FromArgb(60, 64, 74); Input = Color.FromArgb(12, 13, 16);
+                    ToggleOff = Color.FromArgb(68, 73, 84); ToggleOffDisabled = Color.FromArgb(45, 48, 56); BodyText = Color.FromArgb(205, 208, 216);
+                }
+                else
+                {
+                    Surface = Color.FromArgb(246, 247, 249); ButtonBg = Color.FromArgb(232, 234, 239); ButtonBorder = Color.FromArgb(231, 233, 238); Text = Color.FromArgb(20, 22, 27);
+                }
+            }
+            Good = Dark ? Color.FromArgb(94, 190, 128) : Color.FromArgb(21, 128, 61);
             AccentLight = Mix(Accent, Page, Dark ? 0.72 : 0.85);
         }
+        // The app's design (Customize tab, used from the next start): the calm one, or Classic with the glowing slashes.
+        public static readonly bool Modern = ReadModern();
+        static bool ReadModern() { try { return Store.Design != 1; } catch { return true; } }
+        public static Color Good = Color.FromArgb(21, 128, 61);   // good news: never the app color, a red one reads as a warning
+        public static Color Head { get { return Modern ? Text : Accent; } }   // headings
 
         // Colors in a fixed order, so a control's old color can be swapped for the same role's new color.
         public static Color[] BackSet() { return new[] { Page, Surface, ButtonBg, Gray, Border, Input, AccentLight, GoodBg, Accent }; }
-        public static Color[] ForeSet() { return new[] { Text, Muted, ButtonText, BodyText, Danger, Accent }; }
+        public static Color[] ForeSet() { return new[] { Text, Muted, ButtonText, BodyText, Danger, Good, Accent }; }
         public static Color[] EdgeSet() { return new[] { ButtonBorder, Border, Gray, Accent }; }
 
         public static Button MakeButton(string text, Rectangle r, bool primary)
         {
             var b = new RoundButton
             {
-                Text = text, Bounds = r, UseMnemonic = false,
+                Text = text, Bounds = r, UseMnemonic = false, Action = primary,
                 Font = primary ? Bold : Base, UseVisualStyleBackColor = false,
                 BackColor = primary ? Accent : ButtonBg, ForeColor = primary ? Color.White : ButtonText
             };
@@ -13461,11 +13509,38 @@ namespace MouseSettingsApp
         protected override void OnMouseUp(MouseEventArgs e) { pressed = false; Invalidate(); base.OnMouseUp(e); }
         protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 
+        public bool Action;   // does something (solid app color); the other app-colored buttons are the picked one of a row
+        void PaintModern(Graphics g)
+        {
+            float z = Ui.Zoom;
+            bool accent = BackColor.ToArgb() == Ui.Accent.ToArgb(), solid = accent && Action;
+            bool picked = !solid && (accent || FlatAppearance.BorderColor.ToArgb() == Ui.Accent.ToArgb());
+            var under = Backdrop.BackOf(this);
+            var back = solid ? Ui.Accent : picked ? Ui.Mix(Ui.ButtonBg, Ui.Dark ? Color.White : Color.Black, 0.09) : BackColor.ToArgb() == Ui.Gray.ToArgb() ? Ui.ButtonBg : BackColor;
+            var fore = picked ? Ui.Text : ForeColor;
+            if (!Enabled) { back = Ui.Mix(back, under, 0.55); fore = Ui.Mix(Ui.Muted, under, 0.35); }
+            else if (pressed) back = Ui.Shade(back, 0.14);
+            else if (hover) back = Ui.Mix(back, Ui.Dark ? Color.White : Color.Black, solid ? 0.1 : 0.06);
+            var rect = new RectangleF(0, 0, Width - 0.5f, Height - 0.5f);
+            using (var path = Ui.Round(rect, Math.Min(8f * z, Height / 2f)))
+            {
+                using (var b = new SolidBrush(back)) g.FillPath(b, path);
+                if (picked)
+                {
+                    var clip = g.Clip; g.SetClip(path);
+                    using (var b = new SolidBrush(Enabled ? Ui.Accent : Ui.Mix(Ui.Accent, under, 0.5))) g.FillRectangle(b, 0, Height - 2.5f * z, Width, 3 * z);
+                    g.Clip = clip;
+                }
+            }
+            Ui.DrawText(g, Text, Ui.Zf(Font), ClientRectangle, fore,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             Backdrop.Under(g, this);
+            if (Ui.Modern) { PaintModern(g); return; }
             var back = BackColor;
             var border = FlatAppearance.BorderColor;
             int accent = Ui.Accent.ToArgb();
@@ -13633,6 +13708,11 @@ namespace MouseSettingsApp
             var page = galaxy ? Color.FromArgb(16, 14, 33) : dark ? Color.FromArgb(19, 19, 24) : Color.White;
             var canvas = !dark ? Color.FromArgb(236, 239, 244) : lightSide ? Color.FromArgb(9, 9, 12) : side;
             var part = galaxy ? Color.FromArgb(55, 48, 94) : dark ? Color.FromArgb(51, 51, 61) : Color.FromArgb(214, 220, 230);
+            if (Ui.Modern && !galaxy && look.Theme != 7)
+            {
+                side = dark ? Color.FromArgb(12, 13, 16) : Color.FromArgb(240, 241, 244); lightSide = !dark;
+                canvas = dark ? Color.FromArgb(18, 19, 23) : Color.White; page = dark ? Color.FromArgb(28, 30, 35) : Color.FromArgb(246, 247, 249);
+            }
             var bars = lightSide ? Color.FromArgb(170, 178, 190) : Color.FromArgb(88, 92, 104);
             var clip = g.Clip;
             float corners = Ui.Corners; bool angled = Ui.Angled;
@@ -13858,6 +13938,7 @@ namespace MouseSettingsApp
         public int Battery = -1;   // percent shown at the right of the title, -1 = none
         public bool Charging;
         public bool Compact;       // icons-only sidebar
+        public bool Flat;          // in the bar across the top or bottom: the mark sits under it
         public NavButton()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -13875,6 +13956,7 @@ namespace MouseSettingsApp
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             bool moving = Backdrop.PaintOn(g, this, Ui.Sidebar);   // the moving background shows through
             if (!moving) g.Clear(Ui.Sidebar);
+            if (Ui.Modern) { PaintModern(g); return; }
             bool lightBar = Ui.Sidebar.GetBrightness() > 0.6f;
             var white = lightBar ? Color.Black : Color.White;
             var box = new RectangleF(0, 0, Width - 1, Height - 1);
@@ -13972,6 +14054,47 @@ namespace MouseSettingsApp
                 TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
 
+        static readonly Font NameFont = new Font(Ui.SemiName, 11.5F);
+        void PaintModern(Graphics g)
+        {
+            float z = Ui.Zoom;
+            const TextFormatFlags mid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
+            const TextFormatFlags left = TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+            var bg = Ui.Sidebar;
+            if (selected || hover)
+            {
+                bg = selected ? Ui.Mix(Ui.Sidebar, Ui.Dark ? Color.White : Color.Black, 0.085) : Ui.SidebarHover;
+                using (var path = Ui.Round(new RectangleF(0, 0, Width - 0.5f, Height - 0.5f), 10 * z)) using (var b = new SolidBrush(bg)) g.FillPath(b, path);
+            }
+            if (selected)
+                using (var path = Ui.Round(Flat ? new RectangleF(Width * 0.3f, Height - 3.5f * z, Width * 0.4f, 3.5f * z) : new RectangleF(0, Height * 0.26f, 3.5f * z, Height * 0.48f), 1.7f * z)) using (var b = new SolidBrush(Ui.Accent)) g.FillPath(b, path);
+            var name = selected || hover ? Ui.SidebarTitle : Ui.SidebarText;
+            var icon = selected ? Ui.Mix(Ui.Accent, Ui.SidebarTitle, 0.25) : name;
+            if (Compact)
+            {
+                Ui.DrawText(g, string.IsNullOrEmpty(Icon) ? Text.Substring(0, 1) : Icon, Ui.Zf(string.IsNullOrEmpty(Icon) ? Font : Ui.IconFont), new Rectangle(0, 0, Width, Height), icon, mid);
+                if (Dot == 1) Light(g, Width - 11 * z, 8 * z, z);
+                return;
+            }
+            Ui.DrawText(g, Icon, Ui.Zf(Ui.IconFont), new Rectangle((int)(14 * z), 0, (int)(24 * z), Height), icon, mid);
+            int tx = (int)(48 * z), w = Width - tx - (int)(10 * z);
+            if (string.IsNullOrEmpty(Sub)) { Ui.DrawText(g, Text, Ui.Zf(NameFont), new Rectangle(tx, 0, w, Height), name, left | TextFormatFlags.VerticalCenter); return; }
+            var sub = Ui.Mix(Ui.SidebarText, bg, 0.3);
+            int h1 = Ui.Zf(NameFont).Height, h2 = Ui.Zf(Ui.Small).Height, top = Math.Max(0, (Height - h1 - h2) / 2), badge = 0;
+            if (Battery >= 0)
+            {
+                string bt = Battery + "%";
+                var bf = Ui.Zf(Ui.Small);
+                int tw = TextRenderer.MeasureText(g, bt, bf, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                Ui.DrawText(g, bt, bf, new Rectangle(tx + w - tw, top + h1, tw + 2, h2), Charging ? Ui.Good : Battery <= 20 ? Ui.Danger : sub, TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                badge = tw + (int)(6 * z);
+            }
+            Ui.DrawText(g, Text, Ui.Zf(NameFont), new Rectangle(tx, top, w - (int)(12 * z), h1), name, left);
+            Ui.DrawText(g, Sub, Ui.Zf(Ui.Small), new Rectangle(tx, top + h1, w - badge, h2), sub, left);
+            if (Dot == 1) Light(g, Width - 16 * z, top + h1 / 2f, z);
+        }
+        static void Light(Graphics g, float x, float y, float z) { using (var b = new SolidBrush(Ui.Good)) g.FillEllipse(b, x - 3 * z, y - 3 * z, 6 * z, 6 * z); }
+
         // Connection light: a slanted bar, green and glowing when the device is connected, dim when not.
         void Pip(Graphics g, float x, float y, float h, bool onAccent)
         {
@@ -14000,15 +14123,15 @@ namespace MouseSettingsApp
             Cursor = Cursors.Hand;
             Font = TabFont;
         }
-        public static readonly Font TabFont = new Font(Ui.SemiName, 9F);
+        public static readonly Font TabFont = new Font(Ui.SemiName, Ui.Modern ? 11.5F : 9F);
         // Used when a section has so many tabs that the normal ones would run off the bar (the last one got cut off).
-        public static readonly Font TightFont = new Font(Ui.SemiName, 8F);
+        public static readonly Font TightFont = new Font(Ui.SemiName, Ui.Modern ? 10F : 8F);
         public int Pad = 26;          // room around the name; less when the bar is crowded
         bool tight;
         public bool Tight { get { return tight; } set { tight = value; Font = value ? TightFont : TabFont; } }
         static Font iconSmall;
         static Font IconSmall { get { return iconSmall ?? (iconSmall = new Font(Ui.IconFont.FontFamily, 9.5F)); } }
-        public int WidthFor(bool icon) { return TextRenderer.MeasureText(Text.ToUpperInvariant(), tight ? TightFont : TabFont).Width + (icon && !string.IsNullOrEmpty(Icon) ? 44 : Pad); }
+        public int WidthFor(bool icon) { return TextRenderer.MeasureText(Ui.Modern ? Text : Text.ToUpperInvariant(), tight ? TightFont : TabFont).Width + (icon && !string.IsNullOrEmpty(Icon) ? 44 : Pad); }
         public static Color Track { get { return Ui.Mix(Ui.Page, Ui.ButtonBg, Ui.Dark ? 0.75 : 0.9); } }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
@@ -14017,8 +14140,17 @@ namespace MouseSettingsApp
         {
             var g = e.Graphics;
             Backdrop.Under(g, this);
+            if (Ui.Modern) using (var b = new SolidBrush(Ui.Mix(Ui.Page, Ui.Text, 0.09))) g.FillRectangle(b, 0, Height - 1, Width, 1);
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             float bh = 3f * Ui.Zoom, by = Height - bh;
+            if (Ui.Modern)
+            {
+                int inset = (int)(Pad / 2f * Ui.Zoom);
+                if (selected) using (var p = Ui.Round(new RectangleF(inset - 1, by, Width - 2 * inset + 2, bh), bh / 2)) using (var b = new SolidBrush(Ui.Accent)) g.FillPath(b, p);
+                Ui.DrawText(g, Text, Ui.Zf(Font), new Rectangle(0, 0, Width, (int)(Height - 4 * Ui.Zoom)), selected ? Ui.Text : hover ? Ui.Mix(Ui.Muted, Ui.Text, 0.6) : Ui.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                return;
+            }
             if (selected)
             {
                 using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(0, -1, Width, by + 2),
@@ -14194,6 +14326,12 @@ namespace MouseSettingsApp
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             Backdrop.Under(g, this);
             var r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            if (Ui.Modern)
+            {
+                using (var p = Ui.Round(new RectangleF(0, 0, Width - 0.5f, Height - 0.5f), 12 * Ui.Zoom)) using (var b = new SolidBrush(BackColor)) g.FillPath(b, p);
+                if (!string.IsNullOrEmpty(Title)) Ui.DrawText(g, Title, Ui.Zf(Ui.Bold), new Point((int)(13 * Ui.Zoom), (int)(9 * Ui.Zoom)), Ui.Text, TextFormatFlags.NoPrefix);
+                return;
+            }
             using (var p = Ui.Cut(r, 12, 12))
             {
                 using (var b = new SolidBrush(BackColor)) g.FillPath(b, p);
@@ -14909,15 +15047,15 @@ namespace MouseSettingsApp
             Color off = Enabled ? Ui.ToggleOff : Ui.ToggleOffDisabled;
             using (var p = Ui.Round(track, h / 2f))
             {
-                if (Checked && Enabled) using (var b = Ui.AccentBrush(track, true, 0)) g.FillPath(b, p);
+                if (Checked && Enabled && !Ui.Modern) using (var b = Ui.AccentBrush(track, true, 0)) g.FillPath(b, p);
                 else using (var b = new SolidBrush(Checked ? on : off)) g.FillPath(b, p);
-                if (!Checked) using (var pen = new Pen(Ui.Mix(off, Ui.Text, 0.12))) g.DrawPath(pen, p);
+                if (!Checked && !Ui.Modern) using (var pen = new Pen(Ui.Mix(off, Ui.Text, 0.12))) g.DrawPath(pen, p);
             }
             float k = h - 6;
             float kx = Checked ? track.Right - k - 3 : track.X + 3;
             using (var sh = new SolidBrush(Color.FromArgb(50, Color.Black))) g.FillEllipse(sh, kx, y + 4, k, k);
             g.FillEllipse(Brushes.White, kx, y + 3, k, k);
-            if (Checked && Enabled) using (var b = new SolidBrush(Ui.Mix(Ui.Accent, Color.White, 0.55))) g.FillEllipse(b, kx + k * 0.34f, y + 3 + k * 0.34f, k * 0.32f, k * 0.32f);
+            if (Checked && Enabled && !Ui.Modern) using (var b = new SolidBrush(Ui.Mix(Ui.Accent, Color.White, 0.55))) g.FillEllipse(b, kx + k * 0.34f, y + 3 + k * 0.34f, k * 0.32f, k * 0.32f);
             Ui.DrawText(g, Text, Ui.Zf(Font), new Rectangle((int)(w + 12), 0, Width - (int)w - 12, Height), Enabled ? ForeColor : Ui.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
@@ -14954,7 +15092,7 @@ namespace MouseSettingsApp
             var box = new RectangleF(2, (Height - s) / 2f, s, s);
             using (var p = Ui.Round(box, 4))
             {
-                if (Checked && Enabled) using (var b = Ui.AccentBrush(box, false, 0)) g.FillPath(b, p);
+                if (Checked && Enabled) using (var b = Ui.Modern ? (Brush)new SolidBrush(Ui.Accent) : Ui.AccentBrush(box, false, 0)) g.FillPath(b, p);
                 else if (Checked) using (var b = new SolidBrush(Ui.Mix(Ui.Accent, Ui.Page, 0.55))) g.FillPath(b, p);
                 else using (var pen = new Pen(Ui.Muted, 1.6f)) g.DrawPath(pen, p);
             }
@@ -17857,7 +17995,7 @@ namespace MouseSettingsApp
                 navButtons[i] = b;
                 nav.Controls.Add(b);
             }
-            navDiscord = Ui.MakeButton("Sign in with Discord", new Rectangle(12, 62, 186, 46), true);
+            navDiscord = Ui.MakeButton("Sign in with Discord", new Rectangle(12, 62, 186, 46), !Ui.Modern);
             navDiscord.Font = Ui.Bold;
             navDiscord.Click += delegate { OnNavDiscord(); };
             nav.Controls.Add(navDiscord);
@@ -18022,6 +18160,7 @@ namespace MouseSettingsApp
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
                 // HUD tabs sit on one thin line that fades out at both ends
                 float ly = Ui.Zr(new Rectangle(0, 37, 1, 1)).Y - 0.5f;
+                if (Ui.Modern) { ly = Ui.Zr(new Rectangle(0, 5, 1, 32)).Bottom - 1; using (var b = new SolidBrush(Ui.Mix(Ui.Page, Ui.Text, 0.09))) g.FillRectangle(b, 0, (int)ly, tabBar.Width, 1); return; }
                 using (var lg = new System.Drawing.Drawing2D.LinearGradientBrush(new RectangleF(r.X - 1, ly, r.Width + 2, 1), Color.Transparent, Color.Transparent, 0f))
                 {
                     var line = Ui.Mix(Ui.Page, Ui.Border, Ui.Dark ? 0.9 : 1);
@@ -18062,7 +18201,7 @@ namespace MouseSettingsApp
             var shown = grp.Where(pg => pg < tabBtns.Length && tabBtns[pg] != null && PageAvailable(pg)).Select(pg => (TabButton)tabBtns[pg]).ToList();
             const int barWidth = 662;   // normal size; zoomed below
             foreach (var b in shown) { b.Tight = false; b.Pad = 26; }
-            bool icons = shown.Sum(b => b.WidthFor(true) + 2) + 8 <= barWidth;
+            bool icons = !Ui.Modern && shown.Sum(b => b.WidthFor(true) + 2) + 8 <= barWidth;
             if (!icons)
             {
                 // Crowded: first less room around each name, then a slightly smaller font, so every tab stays on the bar.
@@ -18077,7 +18216,7 @@ namespace MouseSettingsApp
                 }
             }
             int total = shown.Sum(b => b.WidthFor(icons) + 2) - 2 + 8;
-            x = Math.Max(0, (barWidth - total) / 2) + 4;
+            x = Ui.Modern ? 1 - shown[0].Pad / 2 : Math.Max(0, (barWidth - total) / 2) + 4;   // names start where the page starts
             tabBar.Tag = new Rectangle(x - 4, 1, total, 40);
             foreach (var b in shown)
             {
@@ -18177,7 +18316,7 @@ namespace MouseSettingsApp
             var part = new PadPart { Box = new Panel { Bounds = new Rectangle(0, 0, 640, 100), Visible = false }, Tall = tall };
             if (title != null)
             {
-                part.Head = new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, 10), Size = new Size(320, 26), UseMnemonic = false };
+                part.Head = new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Head, Location = new Point(0, 10), Size = new Size(320, 26), UseMnemonic = false };
                 part.Box.Controls.Add(part.Head);
             }
             if (list.Count > 0)
@@ -23929,7 +24068,7 @@ namespace MouseSettingsApp
                             : !a.WiFi && a.Up && a.RxErrors == 0 && a.RxPackets > 1000 ? "cable OK, no errors  ·  " : "") +
                            (plan.Count == 0 ? (ok > 0 ? "all " + ok + " settings are set for gaming ✓" : "no settings Axiontune can tune on this adapter")
                                             : plan.Count + " to change, " + ok + " already right"),
-                    Font = Ui.Small, ForeColor = plan.Count == 0 ? Ui.Accent : Ui.Muted, Location = new Point(0, y + 26), Size = new Size(630, a.FasterPossible() != null ? 40 : 22), UseMnemonic = false
+                    Font = Ui.Small, ForeColor = plan.Count == 0 ? Ui.Good : Ui.Muted, Location = new Point(0, y + 26), Size = new Size(630, a.FasterPossible() != null ? 40 : 22), UseMnemonic = false
                 });
                 y += a.FasterPossible() != null ? 72 : 54;
                 foreach (var c in plan)
@@ -24050,7 +24189,7 @@ namespace MouseSettingsApp
                         if (rank != lastRank)
                         {
                             lastRank = rank;
-                            rows.Controls.Add(new Label { Text = heads[rank].ToUpperInvariant(), Font = Ui.Bold, ForeColor = Ui.Accent, BackColor = bg, Bounds = new Rectangle(0, y + (y > 0 ? 8 : 0), 728, 24), UseMnemonic = false });
+                            rows.Controls.Add(new Label { Text = heads[rank].ToUpperInvariant(), Font = Ui.Bold, ForeColor = Ui.Head, BackColor = bg, Bounds = new Rectangle(0, y + (y > 0 ? 8 : 0), 728, 24), UseMnemonic = false });
                             y += (y > 0 ? 8 : 0) + 30;
                         }
                         rows.Controls.Add(new Label { Text = string.IsNullOrEmpty(p.Display) ? p.Keyword : p.Display, Font = Ui.Small, ForeColor = txt, BackColor = bg, Bounds = new Rectangle(0, y + 5, 310, 22), AutoEllipsis = true, UseMnemonic = false });
@@ -24354,7 +24493,7 @@ namespace MouseSettingsApp
                     bool best = s != null && s.Value == items[i].Best;
                     if (s != null && !locked) { have++; if (best) good++; }
                     optStates[i].Text = s == null ? "not on this PC" : best ? "best for games ✓" : locked ? "needs admin" : "best: " + (items[i].Best ? "on" : "off");
-                    optStates[i].ForeColor = best ? Ui.Accent : Ui.Muted;
+                    optStates[i].ForeColor = best ? Ui.Good : Ui.Muted;
                 }
                 optFilling = false;
                 optBestBtn.Enabled = good < have;
@@ -24421,7 +24560,7 @@ namespace MouseSettingsApp
             pcCheckBtn = Ui.MakeButton("Check again", new Rectangle(356, by, 130, 44), false);
             pcCheckBtn.Click += delegate { RefreshPc(); };
             p.Controls.AddRange(new Control[] { pcOptBtn, pcCleanBtn, pcCheckBtn });
-            p.Controls.Add(new Label { Text = "STARTUP APPS", Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, 294), Size = new Size(200, 24), UseMnemonic = false });
+            p.Controls.Add(new Label { Text = "STARTUP APPS", Font = Ui.Bold, ForeColor = Ui.Head, Location = new Point(0, 294), Size = new Size(200, 24), UseMnemonic = false });
             p.Controls.Add(new Label { Text = StoreBuild.On ? "What starts with Windows on this PC. Turn them on or off in Windows' own Startup settings." : "Off = it doesn't start with Windows (it stays installed and you can still open it). Same as Task Manager.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 318), Size = new Size(650, 22), UseMnemonic = false });
             if (StoreBuild.On)
             {
@@ -24467,7 +24606,7 @@ namespace MouseSettingsApp
                 pcBusy = false;
                 pcOptBtn.Enabled = pcCleanBtn.Enabled = pcCheckBtn.Enabled = true;
                 pcHealth = h; pcTodo = todo;
-                Action<int, string, bool> row = (i, t, ok) => { pcRows[i].Text = t + (ok ? "  ✓" : ""); pcRows[i].ForeColor = ok ? Ui.Accent : Ui.Text; };
+                Action<int, string, bool> row = (i, t, ok) => { pcRows[i].Text = t + (ok ? "  ✓" : ""); pcRows[i].ForeColor = ok ? Ui.Good : Ui.Text; };
                 double gb = 1L << 30;
                 row(0, "Memory: " + (h.MemUsed / gb).ToString("0.0") + " of " + (h.MemTotal / gb).ToString("0.0") + " GB in use (" + h.MemLoad + "%)" + (h.MemLoad >= 85 ? " - close apps you aren't using" : ""), h.MemLoad < 85);
                 bool low = h.DiskTotal > 0 && h.DiskFree < h.DiskTotal / 10;
@@ -24556,7 +24695,7 @@ namespace MouseSettingsApp
             p.Controls.Add(drv);
             ypDrv = drv;
             // The verdict and the button share the top line; the driver list below scrolls if it is long, so nothing is cut off.
-            ypVerdict = new Label { Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 34), Size = new Size(362, 40), UseMnemonic = false, Text = "Reading drivers..." };
+            ypVerdict = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 34), Size = new Size(362, 40), UseMnemonic = false, Text = "Reading drivers..." };
             drv.Controls.Add(ypVerdict);
             ypDriverLines = new Panel { Location = new Point(12, 76), Size = new Size(618, 112), BackColor = Ui.Surface };   // no scrolling: the card grows to fit the rows
             drv.Controls.Add(ypDriverLines);
@@ -24811,7 +24950,7 @@ namespace MouseSettingsApp
                     var it = items[i];
                     if (it.App != lastApp)
                     {
-                        acList.Controls.Add(new Label { Text = it.App.ToUpperInvariant() + (open[i] ? "   (open - close it to change)" : ""), Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, y + (lastApp == null ? 0 : 8)), Size = new Size(600, 24), UseMnemonic = false });
+                        acList.Controls.Add(new Label { Text = it.App.ToUpperInvariant() + (open[i] ? "   (open - close it to change)" : ""), Font = Ui.Bold, ForeColor = Ui.Head, Location = new Point(0, y + (lastApp == null ? 0 : 8)), Size = new Size(600, 24), UseMnemonic = false });
                         y += lastApp == null ? 28 : 36; lastApp = it.App;
                     }
                     var sw = MakeToggle(acList, it.Name, it.Desc, y);
@@ -24819,7 +24958,7 @@ namespace MouseSettingsApp
                     acList.Controls[acList.Controls.Count - 1].Width = 580;
                     sw.Checked = good[i];
                     sw.Enabled = !open[i] && !good[i];   // on = set for gaming; Undo puts the old value back
-                    acList.Controls.Add(new Label { Text = good[i] ? "best for games ✓" : "not yet", Font = Ui.Small, ForeColor = good[i] ? Ui.Accent : Ui.Muted, Location = new Point(480, y + 4), Size = new Size(150, 22), TextAlign = ContentAlignment.MiddleRight, UseMnemonic = false });
+                    acList.Controls.Add(new Label { Text = good[i] ? "best for games ✓" : "not yet", Font = Ui.Small, ForeColor = good[i] ? Ui.Good : Ui.Muted, Location = new Point(480, y + 4), Size = new Size(150, 22), TextAlign = ContentAlignment.MiddleRight, UseMnemonic = false });
                     sw.CheckedChanged += delegate { if (!acFilling && sw.Checked) RunAppConf(new List<AppConf.Item> { it }); };
                     y += 58; shown++; if (!good[i]) bad++;
                 }
@@ -26249,7 +26388,7 @@ namespace MouseSettingsApp
                 if (now) on++;
                 bool open = gnRunning != null && i < gnRunning.Length && gnRunning[i];
                 gnStates[i].Text = now != want ? "not saved" : open ? (now ? "open · priority ✓" : "open · not on") : now ? "top priority ✓" : gnInstalled[i] ? "installed" : "not found";
-                gnStates[i].ForeColor = now == want && now ? Ui.Accent : Ui.Muted;
+                gnStates[i].ForeColor = now == want && now ? Ui.Good : Ui.Muted;
             }
             gnSaveBtn.Enabled = changed && !gnBusy;
             // The game that's open right now, if any.
@@ -26636,7 +26775,7 @@ namespace MouseSettingsApp
                 biosVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(160, 36 + i * 26), Size = new Size(470, 24), UseMnemonic = false, AutoEllipsis = true };
                 ypBios.Controls.Add(biosVal[i]);
             }
-            biosVerdict = new Label { Text = "Reading your BIOS...", Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 116), Size = new Size(362, 40), UseMnemonic = false };
+            biosVerdict = new Label { Text = "Reading your BIOS...", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 116), Size = new Size(362, 40), UseMnemonic = false };
             ypBios.Controls.Add(biosVerdict);
             biosBtn = Ui.MakeButton("Open support page", new Rectangle(384, 114, 246, 36), false);
             biosBtn.Enabled = false;
@@ -26661,7 +26800,7 @@ namespace MouseSettingsApp
                 biosVerdict.Text = r.Date.Year < 1995 ? "Couldn't read the BIOS date. Axiontune only reads it and never changes it."
                     : old ? "Probably out of date. Look for a newer one, and read the maker's notes before updating."
                           : "Recent enough ✓. Only update a BIOS if the maker's notes fix a problem you have.";
-                biosVerdict.ForeColor = old ? Color.FromArgb(220, 150, 60) : Ui.Accent;
+                biosVerdict.ForeColor = old ? Color.FromArgb(220, 150, 60) : Ui.Good;
                 biosUrl = r.Url.Length > 0 ? r.Url : null;
                 biosBtn.Text = r.ButtonText; biosBtn.Enabled = biosUrl != null;
             });
@@ -26682,7 +26821,7 @@ namespace MouseSettingsApp
                 memVal[i] = new Label { Text = "...", Font = Ui.Base, ForeColor = Ui.Muted, Location = new Point(160, 36 + i * 26), Size = new Size(470, 24), UseMnemonic = false, AutoEllipsis = true };
                 ypMem.Controls.Add(memVal[i]);
             }
-            memVerdict = new Label { Text = "Reading your memory...", Font = Ui.Small, ForeColor = Ui.Accent, Location = new Point(16, 144), Size = new Size(614, 46), UseMnemonic = false };
+            memVerdict = new Label { Text = "Reading your memory...", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 144), Size = new Size(614, 46), UseMnemonic = false };
             ypMem.Controls.Add(memVerdict);
         }
 
@@ -26695,7 +26834,7 @@ namespace MouseSettingsApp
             {
                 memBusy = false; memDone = true;
                 if (r == null || r.Sticks == 0 || r.Running <= 0) { memVerdict.Text = "Couldn't read the memory speed on this PC."; for (int i = 0; i < 4; i++) memVal[i].Text = "not available"; return; }
-                Color good = Ui.Accent, warn = Color.FromArgb(220, 150, 60);
+                Color good = Ui.Good, warn = Color.FromArgb(220, 150, 60);
                 memVal[0].Text = (r.Type.Length > 0 ? r.Type + ", " : "") + r.TotalGb + " GB in " + r.Sticks + (r.Sticks == 1 ? " stick" : " sticks");
                 memVal[1].Text = r.Running + " MT/s"; memVal[2].Text = r.Rated + " MT/s" + (r.RatedFromName ? "  (from the part number)" : "");
                 memVal[3].Text = r.Sticks == 1 ? "Single (one stick)" : r.Sticks % 2 == 0 ? "Dual or better ✓" : r.Sticks + " sticks";
@@ -26758,7 +26897,7 @@ namespace MouseSettingsApp
             {
                 readyBusy = false; readyDone = true;
                 if (r == null) { readyGames.Text = "Couldn't check this PC."; return; }
-                Color good = Ui.Accent, warn = Color.FromArgb(220, 150, 60);
+                Color good = Ui.Good, warn = Color.FromArgb(220, 150, 60);
                 string[] v = {
                     r.SecureBoot == 1 ? "On ✓" : r.SecureBoot == -2 ? "Not available (old BIOS mode)" : r.SecureBoot == 0 ? "Off" : "unknown",
                     r.Tpm == 2 ? "On ✓" : r.Tpm == 1 ? "Only version 1.2" : r.Tpm == 0 ? "Not found or off" : "unknown",
@@ -27220,7 +27359,7 @@ namespace MouseSettingsApp
                 var b = navButtons[i];
                 bool show = !GroupHidden(i);
                 b.Visible = show;
-                b.Compact = navCompact;
+                b.Compact = navCompact; b.Flat = false;
                 navTips.SetToolTip(b, navCompact ? b.Text : null);
                 int gi = Array.IndexOf(NavGroupStart, i);
                 if (gi >= 0)
@@ -27269,7 +27408,7 @@ namespace MouseSettingsApp
                 var b = navButtons[i];
                 bool show = !GroupHidden(i);
                 b.Visible = show;
-                b.Compact = navBarIcons;
+                b.Compact = navBarIcons; b.Flat = true;
                 navTips.SetToolTip(b, navBarIcons ? b.Text : null);
                 if (!show) continue;
                 int bx = i == navButtons.Length - 1 ? Math.Max(x + 12, avail - w - 12) : x;   // App at the far end
@@ -27471,6 +27610,7 @@ namespace MouseSettingsApp
             usersLabel = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(16, 30), Size = new Size(630, 22), UseMnemonic = false, Visible = false };
             publishCard.Controls.Add(usersLabel);
             publishBtn = Ui.MakeButton("Publish update", new Rectangle(16, 54, 190, 32), false);
+            ((RoundButton)publishBtn).Action = true;
             publishBtn.Visible = false;
             publishBtn.Click += delegate { DoPublish(); };
             publishCard.Controls.Add(publishBtn);
@@ -27722,7 +27862,7 @@ namespace MouseSettingsApp
             comBody.SuspendLayout();
             foreach (Control c in comBody.Controls.Cast<Control>().ToList()) { comBody.Controls.Remove(c); c.Dispose(); }
             int y = 0;
-            Action<string> head = t => { comBody.Controls.Add(new Label { Text = t, Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, y + 8), Size = new Size(620, 26), UseMnemonic = false }); y += 38; };
+            Action<string> head = t => { comBody.Controls.Add(new Label { Text = t, Font = Ui.Bold, ForeColor = Ui.Head, Location = new Point(0, y + 8), Size = new Size(620, 26), UseMnemonic = false }); y += 38; };
             Action<string> none = t => { comBody.Controls.Add(new Label { Text = t, Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, y), Size = new Size(620, 22), UseMnemonic = false }); y += 28; };
             var hiddenNames = new HashSet<string>(Store.ComHidden.Split(',').Where(x => x.Length > 0));
             int hiddenHere = names.RemoveAll(x => hiddenNames.Contains(x.Name.ToLowerInvariant()));
@@ -27847,7 +27987,7 @@ namespace MouseSettingsApp
             {
                 int h = 40 + rows.Length * 30 + 8;
                 var cp = new Panel { BackColor = Ui.Surface, Bounds = new Rectangle(0, y, 620, h) };
-                cp.Controls.Add(new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Accent, BackColor = Ui.Surface, Location = new Point(16, 10), Size = new Size(588, 24), UseMnemonic = false });
+                cp.Controls.Add(new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Head, BackColor = Ui.Surface, Location = new Point(16, 10), Size = new Size(588, 24), UseMnemonic = false });
                 for (int i = 0; i < rows.Length; i++)
                 {
                     cp.Controls.Add(new Label { Text = rows[i][0], Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Ui.Surface, Location = new Point(16, 40 + i * 30), Size = new Size(150, 24), UseMnemonic = false });
@@ -28304,6 +28444,7 @@ namespace MouseSettingsApp
 
         void BuildCustomizePage(Panel page)
         {
+            BuildDesignPart(AddPadPart(page, custom, "Design", () => Store.Design != designAtStart ? 150 : 124));
             BuildLooksPart(AddPadPart(page, custom, "Looks", () => 298));
             BuildOwnLooksPart(AddPadPart(page, custom, "Your own looks", () => 158));
             BuildColorsPart(AddPadPart(page, custom, "Mode and color", () => 220));
@@ -28313,6 +28454,27 @@ namespace MouseSettingsApp
             FitPadParts(custom);
             StackCustomize();
             UpdateLookButtons();
+        }
+
+        Button[] designBtns;
+        Button designRestart;
+        Label designNote;
+        readonly int designAtStart = Ui.Modern ? 0 : 1;
+        void BuildDesignPart(Panel p)
+        {
+            p.Controls.Add(new Label { Text = "New is calm and flat. Classic is the look with the glowing lines and slanted blocks. Your colors stay the same.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 38), Size = new Size(640, 24), UseMnemonic = false });
+            designBtns = ChoiceRow(p, new[] { "New", "Classic" }, 68, 150, i =>
+            {
+                try { Store.Design = i; } catch { }
+                UpdateLookButtons();
+                StackCustomize();
+                SetStatus(i == designAtStart ? "Design kept as it is." : "Design saved. It changes when Axiontune restarts.");
+            });
+            designRestart = Ui.MakeButton("Restart now", new Rectangle(324, 68, 150, 40), true);
+            designRestart.Click += delegate { RestartAfterExit = true; QuitApp(); };
+            p.Controls.Add(designRestart);
+            designNote = new Label { Text = "The other design shows after Axiontune restarts.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 114), Size = new Size(640, 24), UseMnemonic = false };
+            p.Controls.Add(designNote);
         }
 
         void BuildLooksPart(Panel p)
@@ -28480,6 +28642,12 @@ namespace MouseSettingsApp
         void UpdateLookButtons()
         {
             UpdateLookCards();
+            if (designBtns != null)
+            {
+                int ds = Store.Design == 1 ? 1 : 0;
+                for (int i = 0; i < designBtns.Length; i++) StyleChoice(designBtns[i], i == ds);
+                designRestart.Visible = designNote.Visible = ds != designAtStart;
+            }
             if (cornerBtns == null) return;
             int cn = Store.Corners, sz = Store.UiSize, fn = Store.UiFont;
             for (int i = 0; i < cornerBtns.Length; i++) StyleChoice(cornerBtns[i], CornerOrder[i] == cn);
@@ -28730,6 +28898,13 @@ namespace MouseSettingsApp
             float z = Ui.Zoom; int w = navPanel.Width, h = navPanel.Height;
             bool right = navPanel.Left > ClientSize.Width / 2;
             var white = Ui.Sidebar.GetBrightness() > 0.6f ? Color.Black : Color.White;
+            if (Ui.Modern)
+            {
+                if (navSide == 2 || navSide == 3) using (var b = new SolidBrush(Ui.Mix(Ui.Sidebar, white, 0.08))) g.FillRectangle(b, 0, navSide == 2 ? h - 1 : 0, w, 1);
+                foreach (var l in navLabels)
+                    if (l.Key.Length > 0) Ui.DrawText(g, l.Key.Substring(0, 1) + l.Key.Substring(1).ToLowerInvariant(), Ui.Zf(Ui.Small), new Point((int)(24 * z), (int)((l.Value + 2) * z)), Ui.Mix(Ui.SidebarText, Ui.Sidebar, 0.45), TextFormatFlags.NoPrefix);
+                return;
+            }
             var sm = g.SmoothingMode;
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             if (NavBar)
@@ -28824,6 +28999,7 @@ namespace MouseSettingsApp
         void PaintCanvas(Graphics g)
         {
             if (Backdrop.InPages) Backdrop.PaintOn(g, this, Ui.Canvas);
+            else if (Ui.Modern) { g.Clear(Ui.Canvas); return; }
             else PaintPattern(g);
             var r = CardRect();
             if (r.Width < 40 || r.Height < 40) return;
@@ -28849,6 +29025,7 @@ namespace MouseSettingsApp
                 else using (var b = new SolidBrush(Ui.Page)) g.FillPath(b, path);
                 using (var pen = new Pen(Ui.Mix(Ui.Page, Ui.Border, Ui.Dark ? 0.6 : 0.85), 1f)) g.DrawPath(pen, path);
             }
+            if (Ui.Modern) { g.SmoothingMode = sm; return; }
             // the mark: the cut corner glows, and the glow runs along the top and down the right edge, fading out
             var a = new PointF(r.Right - cut, r.Y + 0.5f);
             var b2 = new PointF(r.Right - 0.5f, r.Y + cut);
@@ -29561,7 +29738,7 @@ namespace MouseSettingsApp
                     if (!zoomHooked.Contains(c) || rezoom) ZoomTree(c, true);
                     var zr = Ui.Zr(r);
                     if (c != navPanel) { zr = Ui.ZrX(new Rectangle(r.X - navFull, r.Y, r.Width, r.Height)); zr.X += navFullZ; }   // beside the sidebar: stretched sideways
-                    if (c == tabBar) { var plain = Ui.Zr(new Rectangle(r.X - navFull, r.Y, r.Width, r.Height)); plain.X = zr.X + (zr.Width - plain.Width) / 2; zr = plain; }   // the tab bar stays centered, not stretched
+                    if (c == tabBar && !Ui.Modern) { var plain = Ui.Zr(new Rectangle(r.X - navFull, r.Y, r.Width, r.Height)); plain.X = zr.X + (zr.Width - plain.Width) / 2; zr = plain; }   // the tab bar stays centered, not stretched
                     if (c == navPanel && NavBar) c.Bounds = new Rectangle(0, navSide == 2 ? 0 : ClientSize.Height - barZ, ClientSize.Width, barZ);
                     else if (c == navPanel) c.Bounds = new Rectangle(navRight ? ClientSize.Width - navZ : 0, zr.Y, navZ, ClientSize.Height - zr.Y);
                     else c.Bounds = new Rectangle(zr.X + dx, zr.Y + dy, zr.Width, zr.Height);
@@ -29608,7 +29785,7 @@ namespace MouseSettingsApp
         void ShowWhatsNewBox(string title)
         {
             var box = new Panel { Bounds = new Rectangle(238, 98, 662, 250), BackColor = Ui.Surface, BorderStyle = BorderStyle.FixedSingle };
-            var head = new Label { Text = title + " - what's new", Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(16, 12), Size = new Size(626, 28), UseMnemonic = false };
+            var head = new Label { Text = title + " - what's new", Font = Ui.Bold, ForeColor = Ui.Head, Location = new Point(16, 12), Size = new Size(626, 28), UseMnemonic = false };
             var body = new Label { Text = Updater.WhatsNew, Font = Ui.Small, ForeColor = Ui.BodyText, Location = new Point(16, 46), Size = new Size(626, 146), UseMnemonic = false };
             var ok = Ui.MakeButton("Got it", new Rectangle(16, 198, 140, 38), true);
             ok.Click += delegate { box.Visible = false; Controls.Remove(box); box.Dispose(); };
@@ -29770,7 +29947,7 @@ namespace MouseSettingsApp
             foreach (var c in kids) inner.Controls.Add(c);
             page.Controls.Add(inner);
             var b = new GmBlock { Inner = inner, Top = Math.Max(bottom, 300) + 24, Sections = sections, Page = pageIndex };
-            var head = new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(0, b.Top), Size = new Size(640, 28), UseMnemonic = false, Visible = false };
+            var head = new Label { Text = title, Font = Ui.Bold, ForeColor = Ui.Head, Location = new Point(0, b.Top), Size = new Size(640, 28), UseMnemonic = false, Visible = false };
             b.Info = new Label { Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, b.Top + 30), Size = new Size(640, 22), UseMnemonic = false, AutoEllipsis = true, Visible = false };
             b.Save = Ui.MakeButton("Save to controller", new Rectangle(0, b.Top + 58, 200, 40), true);
             b.Save.Click += delegate { SaveGsMore(); };
@@ -31993,9 +32170,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.131";
+        public const string Version = "2.0.132";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "More fixes from checking the whole app twice: Undo best on the Monitor menu stays there when you look at another monitor, your old DNS is remembered for each network adapter, the GPU fan buttons always react, All adapter settings only counts what you changed, and people in Community no longer lose part of their setup when the connection drops.";
+        public const string WhatsNew = "Axiontune has a new design: calmer, easier to read, and your app color only marks what is selected or clickable. Good news is green now, never your app color. Want the old one back? Open App > Customize and pick Classic under Design.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }

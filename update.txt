@@ -1,6 +1,6 @@
-version=2.0.131
-notes=More fixes from checking the whole app twice: Undo best on the Monitor menu stays there when you look at another monitor, your old DNS is remembered for each network adapter, the GPU fan buttons always react, All adapter settings only counts what you changed, and people in Community no longer lose part of their setup when the connection drops.
-Axiontune.cs=0e4b05a94fdb50d78f23acbfca09d82106a9c3e141a06d1d9b9f989ef91dcdb2
+version=2.0.132
+notes=Axiontune has a new design: calmer, easier to read, and your app color only marks what is selected or clickable. Good news is green now, never your app color. Want the old one back? Open App > Customize and pick Classic under Design.
+Axiontune.cs=dbd63b8b1d40893097b4ac77da4ea1b6bee3f6e5a4879289b98139f3b39cf942
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=8f01f96b66bc7e3ba922b9d4b7e7939f655ac6253ebb8f560e888c7a918e1c20
+Axiontune.cs.gz=8934e7f5dc2bd1a0725a111a6be55def76fb8d9dbbc0e1a60cd202bc22aa32ec
