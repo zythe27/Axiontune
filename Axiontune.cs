@@ -2739,6 +2739,7 @@ namespace MouseSettingsApp
                      Dx = @"Software\Microsoft\DirectX\UserGpuPreferences", DxName = "DirectXUserGlobalSettings",
                      Personalize = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
                      Push = @"Software\Microsoft\Windows\CurrentVersion\PushNotifications", BgApps = @"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
+                     ExplAdv = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
                      Serialize = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
                      WinlogonKey = @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
         const string HighPlan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", BalancedPlan = "381b4222-f694-41f0-9685-ff5bb260df2e";
@@ -3378,6 +3379,15 @@ namespace MouseSettingsApp
                 Set = on => SetDword(GameBar, "ShowStartupPanel", on ? 1 : 0),
                 Raw = () => DwordRaw(GameBar, "ShowStartupPanel"),
                 Restore = r => DwordRestore(GameBar, "ShowStartupPanel", r)
+            },
+            new Item
+            {
+                Key = "shake", Name = "Shake a window to minimize the rest", Best = false,
+                Desc = "Wiggling a window's title bar hides every other window. Off stops it firing by accident while you play or alt-tab.",
+                Get = () => (GetDword(ExplAdv, "DisallowShaking") ?? 0) == 0,
+                Set = on => SetDword(ExplAdv, "DisallowShaking", on ? 0 : 1),
+                Raw = () => DwordRaw(ExplAdv, "DisallowShaking"),
+                Restore = r => DwordRestore(ExplAdv, "DisallowShaking", r)
             },
             new Item
             {
@@ -31925,7 +31935,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.128";
+        public const string Version = "2.0.129";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "App: Look, Background and Layout are one Customize tab now. Pick a whole look in one click, save up to four of your own, and undo the last one. Your settings stay as they are. Also fixed: starting with app size 115% or 130% made pages too big.";
 #if STORE
