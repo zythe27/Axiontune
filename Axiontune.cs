@@ -5498,11 +5498,22 @@ namespace MouseSettingsApp
                 string name = Counter.Clean(g.Substring(1), 31);
                 if (name.Length < 2) continue;
                 string slug = g[0] + "-" + Slug(name);
-                if (slug.Length < 4 || sent.Contains(slug)) continue;
+                if (slug.Length < 4) continue;
                 string text = g[0] + name;
-                if (Counter.WriteText("ug" + slot + "-", sent.Count, text) == null && Counter.ReadText("ug" + slot + "-", sent.Count) != text) return;   // offline: next time
-                sent.Add(slug);
-                try { Store.UserGearSent = string.Join("|", sent); } catch { }
+                while (!sent.Contains(slug) && sent.Count < 12)
+                {
+                    string put = slug;
+                    if (Counter.WriteText("ug" + slot + "-", sent.Count, text) == null)
+                    {
+                        // The place is taken by something this PC sent before "Show my setup" was turned off and on: keep that, use the next place.
+                        bool failed;
+                        string there = Counter.ReadText("ug" + slot + "-", sent.Count, out failed);
+                        if (failed || there.Length < 3) return;                         // offline: next time
+                        put = there[0] + "-" + Slug(there.Substring(1));
+                    }
+                    sent.Add(put);
+                    try { Store.UserGearSent = string.Join("|", sent); } catch { }
+                }
             }
         }
 
@@ -5795,6 +5806,7 @@ namespace MouseSettingsApp
                         if (f.Length < 3 || !int.TryParse(f[0], out slot) || !long.TryParse(f[1], out sig) || f[2].Length == 0) continue;
                         var u = new User { Name = f[2], Slot = slot };
                         for (int k = 3; k < f.Length; k++) if (f[k].Length > 2) u.Gear.Add(f[k]);
+                        DropMouseKeyboards(u);
                         list.Add(u);
                         if (!cacheLoaded) seen[slot] = new Seen { U = u, Sig = sig, When = when };
                     }
@@ -5804,6 +5816,9 @@ namespace MouseSettingsApp
             catch { }
             return list.Where(Allowed).OrderBy(u => u.Name, StringComparer.OrdinalIgnoreCase).ToList();
         }
+        // Before 2.0.104 a mouse's own extra buttons could be sent as the keyboard, and sent gear can't be taken back: leave those out.
+        static void DropMouseKeyboards(User u) { u.Gear.RemoveAll(g => g[0] == 'k' && u.Gear.Contains("m" + g.Substring(1))); }
+
         static void SaveCache()
         {
             try
@@ -5848,6 +5863,7 @@ namespace MouseSettingsApp
                         if (t.Length < 3) break;
                         u.Gear.Add(t);
                     }
+                    DropMouseKeyboards(u);
                     lock (users) users[i] = u;
                     if (!bad) lock (seen) seen[slot] = new Seen { U = u, Sig = sig, When = DateTime.UtcNow };
                 }
@@ -8828,6 +8844,8 @@ namespace MouseSettingsApp
                     if (Vendors.TryGetValue(vid, out v)) dev.Brand = v;
                     if ((dev.Vid == "3554" && GravaMouse.IsModel(dev.Pid)) || KcMouse.IsModel(dev.Vid, dev.Pid)) dev.Brand = "GravaStar";
                     dev.Product = ProductName(path);
+                    string razerKb;
+                    if (string.IsNullOrEmpty(dev.Product) && dev.Vid == "1532" && dev.Pid != null && RazerKeyboard.Names.TryGetValue(dev.Pid, out razerKb)) dev.Product = "Razer " + razerKb;
                     if (!found.Any(x => x.Brand == dev.Brand && x.Product == dev.Product)) found.Add(dev);
                 }
             }
@@ -27175,7 +27193,9 @@ namespace MouseSettingsApp
         {
             var gear = new List<string>();
             if (!string.IsNullOrEmpty(activeMouseName)) gear.Add("m" + activeMouseName);
-            if (!string.IsNullOrEmpty(kbName)) gear.Add("k" + kbName);
+            // kbName is only known once the Keyboard tab was opened: until then, what was found at the start
+            string kb = !string.IsNullOrEmpty(kbName) ? kbName : devs != null ? devs.Keyboard : null;
+            if (!string.IsNullOrEmpty(kb) && kb != activeMouseName && !Regex.IsMatch(kb, "^([a-z]+ )?keyboard$", RegexOptions.IgnoreCase)) gear.Add("k" + kb);
             string pad = devs != null ? devs.Controller : null;
             if (!string.IsNullOrEmpty(pad) && !Regex.IsMatch(pad, "^(game controller|xbox-style controller|gamesir controller)$", RegexOptions.IgnoreCase)) gear.Add("c" + pad);
             return gear;
@@ -31512,9 +31532,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.124";
+        public const string Version = "2.0.125";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "The controller section is simpler: three tabs called Setup, Buttons and Test. Unsaved controller changes are no longer lost when you switch tabs, and light color is set in one place.";
+        public const string WhatsNew = "Community: your keyboard now shows without opening the Keyboard tab first, and a mouse no longer shows as a keyboard.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }

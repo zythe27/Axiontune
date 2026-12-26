@@ -1,6 +1,6 @@
-version=2.0.124
-notes=The controller section is simpler: three tabs called Setup, Buttons and Test. Unsaved controller changes are no longer lost when you switch tabs, and light color is set in one place.
-Axiontune.cs=bbd18c294710a2dfe685a22179284bce5ff474b39914d5c0dcf130b6420731b3
+version=2.0.125
+notes=Community: your keyboard now shows without opening the Keyboard tab first, and a mouse no longer shows as a keyboard.
+Axiontune.cs=4f298e3e32e17fd69699254954ac6de573e6c156a9b42951e7f1654a26b43b2c
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=0c0ee4db25383ad6933d4dba883fa460d11aa76888682b103770e922ba4fcafa
+Axiontune.cs.gz=3b83b039b50ed633ec4a72ee27919a666c15e4b84d63b037615264d574d2d2a1
