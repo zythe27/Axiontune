@@ -3353,6 +3353,15 @@ namespace MouseSettingsApp
             },
             new Item
             {
+                Key = "gamebartips", Name = "Game Bar tips when a game starts", Best = false,
+                Desc = "Windows shows a Game Bar tips pop-up over games. Off stops it covering the screen.",
+                Get = () => (GetDword(GameBar, "ShowStartupPanel") ?? 1) != 0,
+                Set = on => SetDword(GameBar, "ShowStartupPanel", on ? 1 : 0),
+                Raw = () => DwordRaw(GameBar, "ShowStartupPanel"),
+                Restore = r => DwordRestore(GameBar, "ShowStartupPanel", r)
+            },
+            new Item
+            {
                 Key = "bgapps", Name = "Apps running in the background", Best = false,
                 Desc = "Store apps can keep working when closed. Off frees up memory and processor time.",
                 Get = () => (GetDword(BgApps, "GlobalUserDisabled") ?? 0) == 0,
@@ -31339,9 +31348,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.120";
+        public const string Version = "2.0.121";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Scrolling lists (Optimization and the others) move a steady, shorter step with each turn of the mouse wheel.";
+        public const string WhatsNew = "New Optimization switch: Game Bar tips when a game starts.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
