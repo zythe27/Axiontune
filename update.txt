@@ -1,6 +1,6 @@
-version=2.0.122
-notes=Bug fixes: DNS tab, RX 9000 card rating, mouse search after long uptime, frame cap and memory numbers, and clearer results from Best for games.
-Axiontune.cs=1ff8b66ef99f0919961c3d05191aa5039d89c880fede8d6fe86909e9c7cb9df7
+version=2.0.123
+notes=Razer keyboards: lights now work on models that do not share their polling rate, like the Huntsman Mini, and reading the keyboard is steadier.
+Axiontune.cs=0c74f8a2b76d248d79472c430ff6dc595855b88d81970fbdfb16db6dd3ee2799
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=207771ea7a0e4e578559d7aec88bf6106f774ea228f94aa58497081bd43cdcc9
+Axiontune.cs.gz=bdc726f3bce461235ec4c447b4e3010e482ec33d4621e0ba0fd90e3603da5f72

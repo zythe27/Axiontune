@@ -1555,12 +1555,12 @@ namespace MouseSettingsApp
             return m.Success ? m.Groups[1].Value : null;
         }
 
-        public static bool Present()
-        {
-            return Hid.Paths().Any(p => { var pid = PidOf(p.ToLowerInvariant()); return pid != null && Names.ContainsKey(pid); });
-        }
+        public static bool IsModel(string lowerPath) { var pid = PidOf(lowerPath); return pid != null && Names.ContainsKey(pid); }
 
-        public static RazerKeyboard Open()
+        public static bool Present() { return Hid.Paths().Any(p => IsModel(p.ToLowerInvariant())); }
+
+        // lights: a keyboard that only answers light commands is fine too (the Huntsman Mini may not tell its polling rate).
+        public static RazerKeyboard Open(bool lights = false)
         {
             // Every interface of a known keyboard that has the 90-byte settings report, the likely one first.
             var tries = new List<Tuple<string, string, int>>();
@@ -1596,22 +1596,41 @@ namespace MouseSettingsApp
                 if (handle.IsInvalid) { handle.Dispose(); handle = Native.CreateFile(t.Item1, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); }
                 if (handle.IsInvalid) { handle.Dispose(); continue; }
                 var k = new RazerKeyboard { h = handle, wait = w, Name = "Razer " + Names[pid] };
-                foreach (var id in tids)
-                {
-                    k.tid = id;
-                    k.fast = true;
-                    if (k.GetRate(2) > 0) return k;
-                    if (isKnown) break;                    // OpenRazer models use the 8000 Hz command only
-                    k.fast = false;
-                    if (k.GetRate(2) > 0) return k;
-                }
+                if (k.Answers(tids, isKnown, lights)) return k;
                 k.Dispose();
             }
             return null;
         }
 
-        // Sends one 90-byte command (plus report id 0) and returns the answer, or null.
+        // Finds the transaction id the keyboard answers to.
+        bool Answers(List<byte> tids, bool isKnown, bool lights)
+        {
+            foreach (var id in tids)
+            {
+                tid = id;
+                fast = true;
+                if (GetRate(2) > 0) return true;
+                if (!isKnown)                              // OpenRazer models use the 8000 Hz command only
+                {
+                    fast = false;
+                    if (GetRate(2) > 0) return true;
+                }
+                // Reads the brightness, the newer way and the older one.
+                if (lights && (Ask(0x0F, 0x84, 3, new byte[] { 1, 5 }, 2) != null || Ask(0x03, 0x83, 3, new byte[] { 1, 5 }, 2) != null)) return true;
+            }
+            return false;
+        }
+
+        // The keyboard keeps one answer at a time: the Keyboard and Lights tabs must not ask at the same moment.
+        static readonly object askGate = new object();
+
         byte[] Ask(byte cls, byte id, byte size, byte[] args, int attempts = 5)
+        {
+            lock (askGate) return AskNow(cls, id, size, args, attempts);
+        }
+
+        // Sends one 90-byte command (plus report id 0) and returns the answer, or null.
+        byte[] AskNow(byte cls, byte id, byte size, byte[] args, int attempts)
         {
             for (int attempt = 0; attempt < attempts; attempt++)
             {
@@ -4822,7 +4841,7 @@ namespace MouseSettingsApp
             {
                 string kbPid = lower.Select(p => Regex.Match(p, "vid_1532&pid_([0-9a-f]{4})")).Where(m => m.Success && RazerKeyboard.Names.ContainsKey(m.Groups[1].Value)).Select(m => m.Groups[1].Value).FirstOrDefault();
                 if (kbPid != null)
-                    using (var k = RazerKeyboard.Open())
+                    using (var k = RazerKeyboard.Open(true))
                         if (k != null) found.Add(new RazerLightDev(true) { Name = k.Name, Key = "razer." + kbPid, Id = "1532:" + kbPid });
             }
             catch { }
@@ -5001,7 +5020,7 @@ namespace MouseSettingsApp
         }
         public override bool Apply(Rgb.Look l)
         {
-            if (keyboard) using (var k = RazerKeyboard.Open()) return k != null && k.SetLight(l.Effect, l.Color, l.Bright);
+            if (keyboard) using (var k = RazerKeyboard.Open(true)) return k != null && k.SetLight(l.Effect, l.Color, l.Bright);
             using (var m = RazerMouse.Open(MousePath)) return m != null && m.SetLight(l.Effect, l.Color, l.Bright);
         }
     }
@@ -7650,6 +7669,7 @@ namespace MouseSettingsApp
                 string l = path.ToLowerInvariant();
                 if (!l.Contains("vid_1532")) continue;
                 if (onlyPath != null && !SameDevice(l, onlyPath.ToLowerInvariant())) continue;
+                if (RazerKeyboard.IsModel(l)) continue;    // mouse questions would get mixed up with the keyboard's own answers
                 Hid.HIDP_CAPS caps;
                 try { if (!Hid.GetCaps(path, out caps) || caps.FeatureReportByteLength < 91) continue; } catch { continue; }
                 var handle = Native.CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
@@ -31375,9 +31395,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.122";
+        public const string Version = "2.0.123";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Bug fixes: DNS tab, RX 9000 card rating, mouse search after long uptime, frame cap and memory numbers, and clearer results from Best for games.";
+        public const string WhatsNew = "Razer keyboards: lights now work on models that do not share their polling rate, like the Huntsman Mini, and reading the keyboard is steadier.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
