@@ -3098,7 +3098,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "webresults", Name = "Web results in Start search", Best = false, Admin = true,
-                Desc = "Start search also sends what you type to Bing. Off keeps search on your PC: faster and more private.",
+                Desc = "Start search sends what you type to Bing. Off keeps it on your PC: faster, more private.",
                 Get = () => (GetDword(SearchPol, "DisableSearchBoxSuggestions") ?? 0) == 0,
                 Set = on => SetDword(SearchPol, "DisableSearchBoxSuggestions", on ? (int?)null : 1),
                 Raw = () => DwordRaw(SearchPol, "DisableSearchBoxSuggestions"),
@@ -3220,7 +3220,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "norestart", Name = "Updates restarting my PC", Best = false, Admin = true,
-                Desc = "Windows can restart on its own after an update. Off waits until you sign out, so it never cuts off a game.",
+                Desc = "Windows can restart by itself after an update. Off waits until you sign out.",
                 Get = () => (LmInt(WuAuKey, "NoAutoRebootWithLoggedOnUsers") ?? 0) != 1,
                 Set = on => SetLm(WuAuKey, "NoAutoRebootWithLoggedOnUsers", on ? null : (object)1),
                 Raw = () => LmRaw(WuAuKey, "NoAutoRebootWithLoggedOnUsers"),
@@ -3266,7 +3266,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "hotkeypopups", Name = "No Shift / Num Lock pop-ups in games", Best = true,
-                Desc = "Tapping Shift 5 times or holding Shift or Num Lock pops up a Windows box that can minimize your game. On stops it.",
+                Desc = "Tapping Shift 5 times pops up a box that can minimize your game. On stops it.",
                 Get = () => AccHotkeysOff(),
                 Set = on => AccSetOff(on),
                 Raw = () => AccRaw(),
@@ -3275,7 +3275,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "stuckapps", Name = "Stuck programs close quickly", Best = true,
-                Desc = "A frozen game or app is closed after 2 seconds, not after waiting 5 to 20. Shutdown is quicker too.",
+                Desc = "A frozen game or app is closed after 2 seconds, not 5 to 20. Shutdown is quicker too.",
                 Get = () => DeskNum("AutoEndTasks", 0) == 1 && DeskNum("HungAppTimeout", 5000) <= 2000 && DeskNum("WaitToKillAppTimeout", 20000) <= 2000,
                 Set = on =>
                 {
@@ -3290,7 +3290,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "silentinstalls", Name = "Windows installing apps by itself", Best = false,
-                Desc = "Windows can quietly add promoted apps and games. Off stops them using disk space and background time.",
+                Desc = "Windows can quietly install promoted apps and games. Off stops that.",
                 Get = () => (GetDword(Content, "SilentInstalledAppsEnabled") ?? 1) != 0,
                 Set = on => SetDword(Content, "SilentInstalledAppsEnabled", on ? 1 : 0),
                 Raw = () => DwordRaw(Content, "SilentInstalledAppsEnabled"),
@@ -3355,7 +3355,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "errreports", Name = "Error reports sent to Microsoft", Best = false,
-                Desc = "After a game or app crashes, Windows packs up a report and sends it. Off skips that, so crashes clear faster.",
+                Desc = "After a crash Windows builds and sends a report. Off skips it, so crashes clear faster.",
                 Get = () => (GetDword(WerKey, "Disabled") ?? 0) == 0,
                 Set = on => SetDword(WerKey, "Disabled", on ? 0 : 1),
                 Raw = () => DwordRaw(WerKey, "Disabled"),
@@ -3365,7 +3365,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "restartapps", Name = "Reopening apps after sign-in", Best = false,
-                Desc = "Windows remembers open apps and starts them again next time you sign in. Off gives a clean, faster start.",
+                Desc = "Windows opens your last apps again when you sign in. Off gives a clean, faster start.",
                 Get = () => (GetDword(WinlogonKey, "RestartApps") ?? 0) != 0,
                 Set = on => SetDword(WinlogonKey, "RestartApps", on ? 1 : 0),
                 Raw = () => DwordRaw(WinlogonKey, "RestartApps"),
@@ -3383,7 +3383,7 @@ namespace MouseSettingsApp
             new Item
             {
                 Key = "shake", Name = "Shake a window to minimize the rest", Best = false,
-                Desc = "Wiggling a window's title bar hides every other window. Off stops it firing by accident while you play or alt-tab.",
+                Desc = "Wiggling a window by its title bar hides all the others. Off stops accidents.",
                 Get = () => (GetDword(ExplAdv, "DisallowShaking") ?? 0) == 0,
                 Set = on => SetDword(ExplAdv, "DisallowShaking", on ? 0 : 1),
                 Raw = () => DwordRaw(ExplAdv, "DisallowShaking"),
@@ -4260,13 +4260,14 @@ namespace MouseSettingsApp
         public const int RamLimitMb = 4096;
 
         // One setting: which file (Local State or the profile's Preferences), where in it, and its value for gaming and normal use.
-        class Setting { public bool Local; public string[] Path; public string Gaming, Normal; public bool OperaOnly; }
+        class Setting { public bool Local; public string[] Path; public string Gaming, Normal, Default; public bool OperaOnly; }   // Default: the browser's own value when nothing is stored, if it isn't Normal
+        static readonly string[] RamLimit = { "gx", "limiters", "ram", "limit" };
         static readonly Setting[] Settings =
         {
             // System > Use hardware acceleration: the graphics card stays with the game
             new Setting { Local = true, Path = new[] { "hardware_acceleration_mode", "enabled" }, Gaming = "false", Normal = "true" },
             // System > Continue running background apps when closed
-            new Setting { Local = true, Path = new[] { "background_mode", "enabled" }, Gaming = "false", Normal = "false" },
+            new Setting { Local = true, Path = new[] { "background_mode", "enabled" }, Gaming = "false", Normal = "false", Default = "true" },
             // Privacy > Preload pages: no pages loading in the background (2 = never, 0 = standard)
             new Setting { Path = new[] { "net", "network_prediction_options" }, Gaming = "2", Normal = "0" },
             // GX Control: RAM and CPU limiters
@@ -4310,7 +4311,7 @@ namespace MouseSettingsApp
                 if (b.Opera)
                 {
                     int lim;
-                    if (!int.TryParse(Json.Get(pr, new[] { "gx", "limiters", "ram", "limit" }), out lim) || lim > RamLimitMb) return false;
+                    if (!int.TryParse(Json.Get(pr, RamLimit), out lim) || lim > RamLimitMb) return false;
                 }
             }
             return any;
@@ -4318,30 +4319,57 @@ namespace MouseSettingsApp
 
         // Writes the gaming or normal settings. Only while the browser is closed: returns false if it's open (try again later).
         // The first time, a copy of each file is kept next to it as *.axiontune.bak.
-        public static bool Apply(Brw b, bool gaming)
+        // was: what CurrentValues returned before the gaming settings went on ("" = not known, the usual values are used).
+        public static bool Apply(Brw b, bool gaming, string was = null)
         {
             if (Running(b)) return false;
             foreach (var root in Roots(b))
             {
+                var old = OldValues(b, root, was);
                 string lsFile = System.IO.Path.Combine(root, "Local State"), pf = PrefsFile(root);
                 string ls = File.ReadAllText(lsFile), pr = File.Exists(pf) ? File.ReadAllText(pf) : null;
                 string ls0 = ls, pr0 = pr;
-                foreach (var s in Settings)
+                for (int i = 0; i < Settings.Length; i++)
                 {
+                    var s = Settings[i];
                     if (s.OperaOnly && !b.Opera) continue;
-                    if (s.Local) ls = Json.Set(ls, s.Path, gaming ? s.Gaming : s.Normal);
-                    else if (pr != null) pr = Json.Set(pr, s.Path, gaming ? s.Gaming : s.Normal);
+                    string v = gaming ? s.Gaming : old == null ? s.Normal : old[i] != "-" ? old[i] : s.Default ?? s.Normal;
+                    if (s.Local) ls = Json.Set(ls, s.Path, v);
+                    else if (pr != null) pr = Json.Set(pr, s.Path, v);
                 }
+                if (b.Opera && !gaming && pr != null && old != null && old[Settings.Length] != "-") pr = Json.Set(pr, RamLimit, old[Settings.Length]);
                 if (b.Opera && gaming && pr != null)
                 {
                     int lim;
-                    string cur = Json.Get(pr, new[] { "gx", "limiters", "ram", "limit" });
-                    if (!int.TryParse(cur, out lim) || lim > RamLimitMb) pr = Json.Set(pr, new[] { "gx", "limiters", "ram", "limit" }, RamLimitMb.ToString());
+                    if (!int.TryParse(Json.Get(pr, RamLimit), out lim) || lim > RamLimitMb) pr = Json.Set(pr, RamLimit, RamLimitMb.ToString());
                 }
                 if (ls != ls0) Write(lsFile, ls);
                 if (pr != null && pr != pr0) Write(pf, pr);
             }
             return true;
+        }
+
+        // The settings as they are now, to put back later: "folder number:value,value,...;" with - for one that isn't stored.
+        public static string CurrentValues(Brw b)
+        {
+            var sb = new StringBuilder();
+            foreach (var root in Roots(b))
+            {
+                string pf = PrefsFile(root), ls = File.ReadAllText(System.IO.Path.Combine(root, "Local State")), pr = File.Exists(pf) ? File.ReadAllText(pf) : "{}";
+                var v = Settings.Select(s => Json.Get(s.Local ? ls : pr, s.Path)).Concat(new[] { Json.Get(pr, RamLimit) });
+                sb.Append(RootNumber(b, root) + ":" + string.Join(",", v.Select(x => IsPlain(x) ? x : "-")) + ";");
+            }
+            return sb.ToString();
+        }
+
+        static int RootNumber(Brw b, string root) { return Array.FindIndex(b.Roots, r => Environment.ExpandEnvironmentVariables(r) == root); }
+        static bool IsPlain(string v) { return v != null && Regex.IsMatch(v, @"\A(true|false|[0-9]{1,9})\z"); }
+
+        static string[] OldValues(Brw b, string root, string was)
+        {
+            string part = (was ?? "").Split(';').FirstOrDefault(x => x.StartsWith(RootNumber(b, root) + ":"));
+            var v = part == null ? null : part.Substring(part.IndexOf(':') + 1).Split(',');
+            return v != null && v.Length == Settings.Length + 1 && v.All(x => x == "-" || IsPlain(x)) ? v : null;
         }
 
         static void Write(string file, string text)
@@ -8412,7 +8440,7 @@ namespace MouseSettingsApp
             var r = port.Request(dev, feat, unified ? 1 : 0, null, 800);
             if (r == null) return -1;
             int pct = r[4], state = r[6];
-            charging = state == 1 || state == 2;   // 1 charging, 2 slow charging (0x1004) / almost full (0x1000), 3 full
+            charging = state == 1 || state == 2 || (!unified && state == 4);   // 1 charging, 2 slow charging (0x1004) / almost full (0x1000), 3 full
             if (unified && pct == 0)                // only levels: critical, low, good, full
                 pct = (r[5] & 8) != 0 ? 100 : (r[5] & 4) != 0 ? 60 : (r[5] & 2) != 0 ? 20 : (r[5] & 1) != 0 ? 5 : -1;
             if (state == 3) { pct = 100; charging = false; }
@@ -9054,7 +9082,9 @@ namespace MouseSettingsApp
             s.Pad.LX = Axis(b[o], false); s.Pad.LY = Axis(b[o + 1], true);
             s.Pad.RX = Axis(b[o + 2], false); s.Pad.RY = Axis(b[o + 3], true);
             int face, shoulder;
-            if (IsDualSense) { s.Pad.LT = b[o + 4]; s.Pad.RT = b[o + 5]; face = b[o + 7]; shoulder = b[o + 8]; }
+            // Over Bluetooth both kinds start with a short report, laid out like the DualShock 4's and without a battery level.
+            bool brief = !Usb && b[0] == 0x01;
+            if (IsDualSense && !brief) { s.Pad.LT = b[o + 4]; s.Pad.RT = b[o + 5]; face = b[o + 7]; shoulder = b[o + 8]; }
             else { face = b[o + 4]; shoulder = b[o + 5]; s.Pad.LT = b[o + 7]; s.Pad.RT = b[o + 8]; }
             int btn = 0;
             switch (face & 0x0F)
@@ -9079,10 +9109,10 @@ namespace MouseSettingsApp
             if ((shoulder & 0x40) != 0) btn |= Pad.LS;
             if ((shoulder & 0x80) != 0) btn |= Pad.RS;
             s.Pad.Buttons = (ushort)btn;
-            Extra = IsDualSense && o + 9 < n ? b[o + 9] : 0;
+            Extra = IsDualSense && !brief && o + 9 < n ? b[o + 9] : 0;
 
             int at = IsDualSense ? o + 52 : o + 29;
-            if (at < n)
+            if (!brief && at < n)
             {
                 int v = b[at];
                 if (IsDualSense) { Battery = Math.Min(100, (v & 0x0F) * 10 + 5); Charging = ((v >> 4) & 0x0F) == 1; }
@@ -11976,7 +12006,7 @@ namespace MouseSettingsApp
 #if STORE
         public static bool Auto(out string message) { message = ""; return true; }
         public static bool PutBack(out string message) { message = ""; return true; }
-        public static bool SafetyCheck() { return false; }
+        public static string SafetyCheck() { return null; }
         public static void ReleaseOnExit() { }
         public static void RecoverFromCrash() { }
 #else
@@ -12011,13 +12041,20 @@ namespace MouseSettingsApp
             return ok;
         }
 
-        // True when a fixed fan speed was dropped because the card got too hot.
-        public static bool SafetyCheck()
+        static int blindChecks;   // checks in a row without a temperature
+
+        // Why a fixed fan speed was dropped (too hot, or the temperature can't be read any more), or null while all is well.
+        public static string SafetyCheck()
         {
-            if (!Manual) return false;
+            if (!Manual) { blindChecks = 0; return null; }
             double t = Read().Temp;
-            if (!double.IsNaN(t) && t >= SafeTemp) { string m; Auto(out m); return true; }
-            return false;
+            blindChecks = double.IsNaN(t) ? blindChecks + 1 : 0;
+            bool hot = t >= SafeTemp;
+            if (!hot && blindChecks < 5) return null;
+            blindChecks = 0;
+            string m;
+            string why = hot ? "GPU got hot (" + SafeTemp + " °C)" : "The GPU temperature can't be read";
+            return Auto(out m) ? why + ", so the fan went back to Auto." : why + ". " + m;
         }
 #endif
 
@@ -12354,7 +12391,7 @@ namespace MouseSettingsApp
         // One text file with every Axiontune setting, to keep or to move to another PC.
         const string BackupHeader = "Axiontune settings backup";
         static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testcopy=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "pendingname=", "setkeys=", "setsent=",
-            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=" };
+            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=", "brwdone=", "brwwas-", "dnsold=" };
         static readonly string[] NotBackedUp = { "errors.txt", "network_test.txt", "network_test_stop.txt" };
 
         // The only files a backup can put back. A backup can come from someone else, so it gets no say in anything but settings.
@@ -12563,6 +12600,12 @@ namespace MouseSettingsApp
         {
             get { string v; return ReadOptions().TryGetValue("brwdone", out v) ? v.Trim() : ""; }
             set { lock (optLock) { var d = ReadOptions(); d["brwdone"] = value; Directory.CreateDirectory(DataDir); WriteOptions(d); } }
+        }
+        // What a browser's settings were before Axiontune's gaming ones (see BrowserTune.CurrentValues); null = nothing kept.
+        public static string BrowserWas(string key) { string v; return ReadOptions().TryGetValue("brwwas-" + key, out v) ? v.Trim() : null; }
+        public static void SetBrowserWas(string key, string value)
+        {
+            lock (optLock) { var d = ReadOptions(); if (value == null) d.Remove("brwwas-" + key); else d["brwwas-" + key] = value; Directory.CreateDirectory(DataDir); WriteOptions(d); }
         }
         // Streaming tab: the last internet test (kbit/s, ms, when) and the streaming site picked.
         public static int StreamUp { get { return GetInt("netup"); } set { SetInt("netup", value); } }
@@ -18914,7 +18957,7 @@ namespace MouseSettingsApp
             else if (r.InstanceId == null)
                 ocInfo.Text = "Plug in your DualSense with the USB cable to change its rate.";
             else
-                ocInfo.Text = (r.FilterOn ? "" : "Pick a rate to set the overclock driver on this controller. ") + "Works on every USB port you plug it into. Uses the overclock driver you installed. Windows asks for your OK, then the controller reconnects for a second. Run the test above to check it. Plug straight into the PC (no hub) for 4K and 8K.";
+                ocInfo.Text = (r.FilterOn ? "" : "Pick a rate to set the overclock driver on this controller. ") + "Works on every USB port you plug it into. Uses the overclock driver you installed. Windows asks for your OK, then the controller reconnects for a second. Check it with the polling rate test on the Test tab. Plug straight into the PC (no hub) for 4K and 8K.";
         }
 
 #endif
@@ -20648,7 +20691,7 @@ namespace MouseSettingsApp
                 p.Controls.Add(card);
             }
             var motion = new CardPanel { Bounds = new Rectangle(0, 362, 438, 120), Title = "Motion & overdrive" };
-            motion.Controls.Add(new Label { Text = "Boxes move across gray bands. A smear behind them: turn overdrive up in the monitor's menu. A bright or dark halo: turn it down. It also counts skipped frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(14, 32), Size = new Size(410, 52), UseMnemonic = false });
+            motion.Controls.Add(new Label { Text = "Boxes move across gray bands. A smear behind them: turn overdrive up in the monitor's menu. A bright or dark halo: turn it down. It also counts skipped frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(14, 32), Size = new Size(410, 46), UseMnemonic = false });
             var mgo = Ui.MakeButton("Start", new Rectangle(14, 78, 90, 32), false);
             mgo.Font = Ui.Small;
             mgo.Click += delegate { RunScreenTest(6); };
@@ -25958,13 +26001,16 @@ namespace MouseSettingsApp
                         bool want = gaming && picked.Contains(b.Key);
                         if (want)
                         {
-                            if (BrowserTune.IsGaming(b)) { done.Add(b.Key); texts[b.Key] = "Gaming settings on ✓"; }
+                            // the user's own values, kept once, just before Axiontune's go in
+                            bool on = BrowserTune.IsGaming(b);
+                            if (!done.Contains(b.Key) && (on || !BrowserTune.Running(b))) Store.SetBrowserWas(b.Key, BrowserTune.CurrentValues(b));
+                            if (on) { done.Add(b.Key); texts[b.Key] = "Gaming settings on ✓"; }
                             else if (BrowserTune.Apply(b, true)) { done.Add(b.Key); texts[b.Key] = "Gaming settings on ✓"; changed++; }
                             else texts[b.Key] = "Gaming settings go on when you next close " + b.Name + ".";
                         }
                         else if (done.Contains(b.Key))
                         {
-                            if (BrowserTune.Apply(b, false)) { done.Remove(b.Key); texts[b.Key] = null; changed++; }
+                            if (BrowserTune.Apply(b, false, Store.BrowserWas(b.Key))) { done.Remove(b.Key); Store.SetBrowserWas(b.Key, null); texts[b.Key] = null; changed++; }
                             else texts[b.Key] = "Normal settings come back when you next close " + b.Name + ".";
                         }
                         else texts[b.Key] = null;
@@ -26800,10 +26846,10 @@ namespace MouseSettingsApp
             guSafeTimer.Tick += delegate
             {
                 if (!GpuTune.Manual || guBusy) return;
-                bool dropped = false;
+                string dropped = null;
                 RunInBackground(() => { try { dropped = GpuTune.SafetyCheck(); } catch { } }, () =>
                 {
-                    if (dropped) { SetStatus("GPU got hot (" + GpuTune.SafeTemp + " °C), so the fan went back to Auto."); ShowGpuMode(); }
+                    if (dropped != null) { SetStatus(dropped); ShowGpuMode(); }
                 });
             };
             guSafeTimer.Start();
@@ -30214,7 +30260,7 @@ namespace MouseSettingsApp
             {
                 gmBusy = false;
                 if (err != null) { SetStatus("Not saved: " + err); GmInfo(err, true); SetGmEnabled(true); return; }
-                SetStatus("Saved to profile " + edit.Profile + " on the controller." + (edit.Profile != gmInUse && gmInUse >= 1 ? " Switch to it on the Settings tab to use it." : ""));
+                SetStatus("Saved to profile " + edit.Profile + " on the controller." + (edit.Profile != gmInUse && gmInUse >= 1 ? " Switch to it on the Setup tab to use it." : ""));
                 LoadGsMore(edit.Profile);
             });
         }
@@ -31935,9 +31981,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.129";
+        public const string Version = "2.0.130";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "App: Look, Background and Layout are one Customize tab now. Pick a whole look in one click, save up to four of your own, and undo the last one. Your settings stay as they are. Also fixed: starting with app size 115% or 130% made pages too big.";
+        public const string WhatsNew = "Fixes from a full check of the app: long texts on the Optimization tab are no longer cut off, browsers get your own settings back after gaming (not standard ones), PlayStation controllers over Bluetooth show the right triggers and battery, and a fixed GPU fan goes back to Auto if the temperature can't be read.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }

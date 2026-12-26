@@ -1,6 +1,6 @@
-version=2.0.129
-notes=App: New Optimization switch, Shake a window to minimize the rest. Off stops windows hiding when a title bar is wiggled during a game.
-Axiontune.cs=a7f348e17e1a837a69d33d463bdbe402df9a970e950434e2b5f5cf7175f77dcb
+version=2.0.130
+notes=Fixes: no more cut-off texts on the Optimization tab, browsers get your own settings back after gaming, right triggers and battery for PlayStation controllers over Bluetooth, and a safer fixed GPU fan.
+Axiontune.cs=7ad2914a2cf87e1461a837c1a7e4436991060e4cfb521c7e5b7ba235aedd6695
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=c22f53ce69c5c07d12b522e888187701ab4a8ec5aa7d299d0ad50da37f239175
+Axiontune.cs.gz=7ce0f2a5f2568107ed9679f8809f949d9da37090a3d356b9882af86e2be90ef1
