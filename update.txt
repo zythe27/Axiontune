@@ -1,6 +1,6 @@
-version=2.0.127
-notes=Game settings: the tips box no longer cuts its last line in half.
-Axiontune.cs=9f42561410f39e6545a1fc77f1276cd1d5d965dff32887b57b28688907a4fe3d
+version=2.0.128
+notes=App: Look, Background and Layout are one Customize tab now. Pick a whole look in one click, save up to four of your own, and undo the last one. Your settings stay as they are. Also fixed: starting with app size 115% or 130% made pages too big.
+Axiontune.cs=40ffc5fcf0754ab538f124af27a521f839a602595a29a6b2abfe2debef2a83cc
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=1294ad10eee0234aeb158adb9da8ed8aa70f39e55b39f7afc1bb7760346024ca
+Axiontune.cs.gz=96860bfa79b84804af075177af511a4b7fbb867578c891ab6b338434bf47b696

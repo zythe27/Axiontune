@@ -10607,19 +10607,17 @@ namespace MouseSettingsApp
         // Background colors: 0 follows the app color, the rest are fixed looks (Rainbow slowly cycles).
         public static readonly string[] TintNames = { "App color", "Rainbow", "Ice", "Fire", "Toxic", "Mono" };
         public static int Tint;
-        static Color Acc
+        static Color Acc { get { return Tint == 1 ? Ui.FromHsv(t * 9 % 360, .72, .98) : TintColor(Tint, Ui.Accent); } }
+        public static Color TintColor(int tint, Color app)
         {
-            get
+            switch (tint)
             {
-                switch (Tint)
-                {
-                    case 1: return Ui.FromHsv(t * 9 % 360, .72, .98);
-                    case 2: return Color.FromArgb(70, 185, 255);
-                    case 3: return Color.FromArgb(255, 105, 35);
-                    case 4: return Color.FromArgb(80, 235, 90);
-                    case 5: return Color.FromArgb(190, 196, 210);
-                    default: return Ui.Accent;
-                }
+                case 1: return Ui.FromHsv(200, .72, .98);
+                case 2: return Color.FromArgb(70, 185, 255);
+                case 3: return Color.FromArgb(255, 105, 35);
+                case 4: return Color.FromArgb(80, 235, 90);
+                case 5: return Color.FromArgb(190, 196, 210);
+                default: return app;
             }
         }
         public const int Picture = 6;
@@ -12515,6 +12513,37 @@ namespace MouseSettingsApp
         public static int BgFps { get { int v = GetInt("bgfps"); return v == 0 ? 1 : Math.Min(3, v - 1); } set { SetInt("bgfps", value + 1); } }
         public static int BgSpeed { get { int v = GetInt("bgspeed"); return v == 0 ? 1 : v - 1; } set { SetInt("bgspeed", value + 1); } }
         public static int BgStrength { get { int v = GetInt("bgstrength"); return v == 0 ? 1 : v - 1; } set { SetInt("bgstrength", value + 1); } }
+        // Customize tab: a whole look (colors, corners, background). Saved in one go, so it can't end up half changed.
+        public static Look LookNow()
+        {
+            var d = ReadOptions();
+            Func<string, int> n = k => { string v; int x; return d.TryGetValue(k, out v) && int.TryParse(v, out x) ? x : 0; };
+            return new Look(n("mode"), n("theme"), n("customcolor"), n("corners"), n("bgstyle"), n("bgtint"), n("bgarea"),
+                            n("bgspeed") == 0 ? 1 : n("bgspeed") - 1, n("bgstrength") == 0 ? 1 : n("bgstrength") - 1);
+        }
+        public static void SetLook(Look l, Look before)
+        {
+            lock (optLock)
+            {
+                var d = ReadOptions();
+                d["mode"] = l.Mode.ToString(); d["theme"] = l.Theme.ToString(); d["corners"] = l.Corners.ToString();
+                if (l.Theme == Ui.CustomTheme) d["customcolor"] = Math.Max(1, l.Rgb).ToString();
+                d["bgstyle"] = l.Style.ToString();
+                if (l.Style > 0)
+                {
+                    d["bgtint"] = l.Tint.ToString(); d["bgarea"] = l.Area.ToString();
+                    d["bgspeed"] = (l.Speed + 1).ToString(); d["bgstrength"] = (l.Strength + 1).ToString();
+                }
+                d["lookprev"] = before.ToString();
+                WriteOptions(d);
+            }
+        }
+        // Slot 0 = the look before the last one picked, 1-4 = the user's own looks. null = empty.
+        public static Look SavedLook(int slot) { string v; return ReadOptions().TryGetValue(slot == 0 ? "lookprev" : "look" + slot, out v) ? Look.Parse(v) : null; }
+        public static void SaveLook(int slot, Look l)
+        {
+            lock (optLock) { var d = ReadOptions(); if (l == null) d.Remove("look" + slot); else d["look" + slot] = l.ToString(); WriteOptions(d); }
+        }
         public static bool BgAlways { get { return GetInt("bgalways") == 1; } set { SetInt("bgalways", value ? 1 : 0); } }
         // Background color: 0 app color, 1 Rainbow, 2 Ice, 3 Fire, 4 Toxic, 5 Mono.
         public static int BgTint { get { return Math.Max(0, Math.Min(5, GetInt("bgtint"))); } set { SetInt("bgtint", value); } }
@@ -13411,7 +13440,188 @@ namespace MouseSettingsApp
         }
     }
 
-    // A color choice on the App page: sidebar color with the accent color as a dot.
+    // A whole look: mode, app color, corners and moving background. Text size, font and the sidebar's place aren't part of it.
+    class Look
+    {
+        public readonly int Mode, Theme, Rgb, Corners, Style, Tint, Area, Speed, Strength;
+        public string Name;
+        public Look(int mode, int theme, int rgb, int corners, int style, int tint, int area, int speed, int strength)
+        {
+            Mode = In(mode, 0, 3); Theme = In(theme, 0, Ui.CustomTheme); Rgb = rgb & 0xFFFFFF; Corners = In(corners, 0, 3);
+            Style = style > 0 && style < Backdrop.Names.Length && Backdrop.Names[style] != null ? style : 0;
+            Tint = In(tint, 0, Backdrop.TintNames.Length - 1); Area = In(area, 0, 1);
+            Speed = speed < 0 || speed > 2 ? 1 : speed; Strength = strength < 0 || strength > 2 ? 1 : strength;
+        }
+        static int In(int v, int lo, int hi) { return v < lo || v > hi ? lo : v; }
+
+        public override string ToString() { return string.Join(",", new[] { Mode, Theme, Rgb, Corners, Style, Tint, Area, Speed, Strength }); }
+        public static Look Parse(string text)
+        {
+            var p = (text ?? "").Split(',');
+            var n = new int[9];
+            if (p.Length != n.Length) return null;
+            for (int i = 0; i < n.Length; i++) if (!int.TryParse(p[i], out n[i])) return null;
+            return new Look(n[0], n[1], n[2], n[3], n[4], n[5], n[6], n[7], n[8]);
+        }
+        // Looks the same: a color that isn't used and settings of a background that is off don't count.
+        public bool Same(Look o)
+        {
+            return o != null && Mode == o.Mode && Theme == o.Theme && Corners == o.Corners && Style == o.Style && (Theme != Ui.CustomTheme || Rgb == o.Rgb)
+                && (Style == 0 || Tint == o.Tint && Area == o.Area && Speed == o.Speed && Strength == o.Strength);
+        }
+
+        static Look Make(string name, int mode, int rgb, int corners, int style, int area, int strength)
+        {
+            return new Look(mode, Ui.CustomTheme, rgb, corners, style, 0, area, 0, strength) { Name = name };
+        }
+        public static readonly Look[] Ready =
+        {
+            new Look(0, 0, 0, 0, 0, 0, 0, 1, 1) { Name = "Original" },
+            Make("Blackout", 1, 0x7C808C, 1, 0, 0, 1),
+            Make("Night blue", 1, 0x4A74B5, 3, 11, 0, 0),
+            Make("Forest", 1, 0x5C8F6B, 3, 0, 0, 1),
+            Make("Rust", 1, 0xC0602F, 0, 0, 0, 1),
+            Make("Dark red", 1, 0xB93A3A, 1, 0, 0, 1),
+            Make("Deep space", 3, 0x7C6FD0, 0, 1, 1, 1),
+            Make("Paper", 0, 0x4B5563, 3, 0, 0, 1)
+        };
+    }
+
+    // A look on the Customize tab: a small drawing of the app in that look with its name under it. An empty one saves the look you have now.
+    class LookCard : Button
+    {
+        Look look; bool hover, selected, asking;
+        public Look Look { get { return look; } set { look = value; asking = false; Invalidate(); } }
+        public bool Own;                                        // one of the user's own: can be deleted
+        public bool Selected { get { return selected; } set { if (selected != value) { selected = value; Invalidate(); } } }
+        public event Action Picked, Deleted;
+        public LookCard()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+            UseMnemonic = false;
+        }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; asking = false; Invalidate(); base.OnMouseLeave(e); }
+        int NameTop { get { return Height - (int)Math.Round(28 * Ui.Zoom); } }
+        Rectangle Cross { get { int w = (int)Math.Round(28 * Ui.Zoom); return new Rectangle(Width - w, NameTop, w, Height - NameTop); } }
+        protected override void OnClick(EventArgs e)
+        {
+            base.OnClick(e);
+            var m = e as MouseEventArgs;                        // null = picked with the keyboard
+            if (asking)
+            {
+                bool yes = m != null && m.Y < NameTop && m.X < Width / 2;
+                asking = false; Invalidate();
+                if (yes && Deleted != null) Deleted();
+                return;
+            }
+            if (Own && look != null && m != null && Cross.Contains(m.Location)) { asking = true; Invalidate(); return; }
+            if (Picked != null) Picked();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            Backdrop.Under(g, this);
+            const TextFormatFlags mid = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            float z = Ui.Zoom;
+            var box = new RectangleF(1.5f, 1.5f, Width - 4, NameTop - 4);
+            var name = new Rectangle(0, NameTop, Width, Height - NameTop);
+            if (asking)
+            {
+                using (var p = Ui.Round(box, 8)) using (var b = new SolidBrush(Ui.ButtonBg)) g.FillPath(b, p);
+                Ui.DrawText(g, "Delete", Ui.Zf(Ui.Bold), new Rectangle(0, 0, Width / 2, NameTop), Ui.Danger, mid);
+                Ui.DrawText(g, "Keep", Ui.Zf(Ui.Bold), new Rectangle(Width / 2, 0, Width - Width / 2, NameTop), Ui.Text, mid);
+                Ui.DrawText(g, "Delete this look?", Ui.Zf(Ui.Small), name, Ui.Text, mid);
+                return;
+            }
+            if (look == null)
+            {
+                using (var p = Ui.Round(box, 8))
+                using (var pen = new Pen(hover || Focused ? Ui.Accent : Ui.Border) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash }) g.DrawPath(pen, p);
+                Ui.DrawText(g, "+", Ui.Zf(Ui.Title), Rectangle.Round(box), hover ? Ui.Text : Ui.Muted, mid);
+                Ui.DrawText(g, "Save this look", Ui.Zf(Ui.Small), name, hover ? Ui.Text : Ui.Muted, mid);
+                return;
+            }
+            Preview(g, box, z);
+            using (var p = Ui.Round(box, 8))
+            using (var pen = new Pen(selected ? Ui.Accent : hover || Focused ? Ui.Mix(Ui.Border, Ui.Accent, 0.6) : Ui.Border, selected ? 2.5f : 1f)) g.DrawPath(pen, p);
+            if (Own)
+            {
+                name = new Rectangle(Cross.Width, name.Y, Width - Cross.Width * 2, name.Height);
+                float c = Cross.X + Cross.Width / 2f, m = Cross.Y + Cross.Height / 2f, a = 4 * z;
+                using (var pen = new Pen(hover ? Ui.Text : Ui.Muted, 1.4f * z)) { g.DrawLine(pen, c - a, m - a, c + a, m + a); g.DrawLine(pen, c - a, m + a, c + a, m - a); }
+            }
+            Ui.DrawText(g, look.Name ?? "", Ui.Zf(selected ? Ui.Bold : Ui.Small), name, selected ? Ui.Text : Ui.Muted, mid);
+        }
+
+        void Preview(Graphics g, RectangleF r, float z)
+        {
+            bool dark = Ui.ModeIsDark(look.Mode), galaxy = look.Mode == Ui.GalaxyMode;
+            var accent = look.Theme == Ui.CustomTheme ? Ui.Readable(Color.FromArgb(255, Color.FromArgb(look.Rgb))) : Ui.ThemeAccent(look.Theme);
+            var side = galaxy ? Ui.Mix(accent, Color.FromArgb(6, 5, 17), 0.9) : look.Theme == Ui.CustomTheme ? Ui.Mix(accent, Color.FromArgb(8, 8, 12), 0.9) : Ui.ThemeSidebar(look.Theme);
+            bool lightSide = side.GetBrightness() > 0.6f;
+            var page = galaxy ? Color.FromArgb(16, 14, 33) : dark ? Color.FromArgb(19, 19, 24) : Color.White;
+            var canvas = !dark ? Color.FromArgb(236, 239, 244) : lightSide ? Color.FromArgb(9, 9, 12) : side;
+            var part = galaxy ? Color.FromArgb(55, 48, 94) : dark ? Color.FromArgb(51, 51, 61) : Color.FromArgb(214, 220, 230);
+            var bars = lightSide ? Color.FromArgb(170, 178, 190) : Color.FromArgb(88, 92, 104);
+            var clip = g.Clip;
+            float corners = Ui.Corners; bool angled = Ui.Angled;
+            using (var frame = Ui.Round(r, 8))
+            try
+            {
+                g.SetClip(frame, System.Drawing.Drawing2D.CombineMode.Intersect);
+                using (var b = new SolidBrush(canvas)) g.FillRectangle(b, r);
+                var nav = new RectangleF(r.X, r.Y, r.Width * 0.27f, r.Height);
+                using (var b = new SolidBrush(side)) g.FillRectangle(b, nav);
+                if (look.Style > 0) Motion(g, look.Area == 1 ? r : nav, Backdrop.TintColor(look.Tint, accent), z);
+                Ui.SetCorners(look.Corners);                    // this drawing only: put back below
+                float bh = r.Height * 0.11f;
+                for (int i = 0; i < 4; i++)
+                    using (var p = Shape(new RectangleF(nav.X + 6 * z, r.Y + r.Height * (0.14f + i * 0.2f), nav.Width - 12 * z, bh), 4 * z))
+                    using (var b = new SolidBrush(i == 1 ? accent : bars)) g.FillPath(b, p);
+                var card = new RectangleF(nav.Right + 7 * z, r.Y + 8 * z, r.Right - nav.Right - 15 * z, r.Height - 16 * z);
+                using (var p = Ui.Round(card, 8 * z)) using (var b = new SolidBrush(page)) using (var pen = new Pen(part)) { g.FillPath(b, p); g.DrawPath(pen, p); }
+                using (var b = new SolidBrush(part))
+                {
+                    g.FillRectangle(b, card.X + 10 * z, card.Y + card.Height * 0.2f, card.Width * 0.62f, 4 * z);
+                    g.FillRectangle(b, card.X + 10 * z, card.Y + card.Height * 0.4f, card.Width * 0.44f, 4 * z);
+                }
+                for (int i = 0; i < 2; i++)
+                    using (var p = Shape(new RectangleF(card.X + 10 * z + i * card.Width * 0.42f, card.Y + card.Height * 0.62f, card.Width * 0.36f, card.Height * 0.24f), 5 * z))
+                    using (var b = new SolidBrush(i == 0 ? accent : part)) g.FillPath(b, p);
+            }
+            finally { Ui.Corners = corners; Ui.Angled = angled; g.Clip = clip; }
+        }
+
+        // The drawing's small parts: Ui.Round's cut corners are sized for real buttons, too big here.
+        static System.Drawing.Drawing2D.GraphicsPath Shape(RectangleF r, float rad) { return Ui.Angled ? Ui.Chamfer(r, rad * 0.4f, rad * 0.8f) : Ui.Round(r, rad); }
+
+        // A still hint of the moving background.
+        void Motion(Graphics g, RectangleF r, Color c, float z)
+        {
+            var rnd = new Random(5);
+            using (var pen = new Pen(Color.FromArgb(150, c), z))
+            using (var dot = new SolidBrush(Color.FromArgb(200, c)))
+            using (var soft = new SolidBrush(Color.FromArgb(45, c)))
+                for (int i = 0; i < (r.Width > 80 * z ? 26 : 10); i++)
+                {
+                    float x = r.X + (float)rnd.NextDouble() * r.Width, y = r.Y + (float)rnd.NextDouble() * r.Height, d = (1.2f + (float)rnd.NextDouble()) * z;
+                    if (look.Style == 3 || look.Style == 10) g.FillEllipse(soft, x - 9 * z, y - 9 * z, 18 * z, 18 * z);
+                    else if (look.Style == 4) g.DrawLine(pen, x, y, x + 9 * z, y - 5 * z);
+                    else if (look.Style == 5 || look.Style == 8) g.DrawPolygon(pen, new[] { new PointF(x, y - 5 * z), new PointF(x + 5 * z, y + 4 * z), new PointF(x - 5 * z, y + 4 * z) });
+                    else if (look.Style == 7) g.DrawEllipse(pen, x - 7 * z, y - 4 * z, 14 * z, 8 * z);
+                    else if (look.Style == 9) g.DrawLine(pen, x, r.Y, x - 14 * z, r.Bottom);
+                    else g.FillEllipse(dot, x, y, d, d);
+                }
+        }
+    }
+
+    // A color choice on the Customize tab: sidebar color with the accent color as a dot.
     class ThemeSwatch : Control
     {
         public int Index;
@@ -17408,7 +17618,7 @@ namespace MouseSettingsApp
         CheckBox chkFocus, chkShadow, chkScrollInactive;
 
         // DPI & polling page
-        const int PageHw = 3, PageDpi = 4, PageTest = 5, PageKb = 6, PageKr = 7, PageKt = 8, PageKl = 9, PageApp = 13, PageCt = 14, PageVib = 15, PageCs = 16, PagePt = 17, PageCal = 18, PagePs = 19, PageKeys = 20, PageBtns = 21, PageSticks = 22, PageMon = 23, PageMonTest = 24, PageMonOsd = 25, PageLayout = 26, PageNet = 27, PageDelay = 28, PageOpt = 29, PageGames = 30, PageApps = 32, PageStream = 33, PageDns = 34, PageMouseRgb = 35, PageKbRgb = 36, PagePadRgb = 37, PageLag = 38, PageLook = 39, PageBg = 40, PagePc = 41, PageAppConf = 43, PageGs = 44, PageGsBtns = 45, PageGameSet = 46, PageYourPc = 47;
+        const int PageHw = 3, PageDpi = 4, PageTest = 5, PageKb = 6, PageKr = 7, PageKt = 8, PageKl = 9, PageApp = 13, PageCt = 14, PageVib = 15, PageCs = 16, PagePt = 17, PageCal = 18, PagePs = 19, PageKeys = 20, PageBtns = 21, PageSticks = 22, PageMon = 23, PageMonTest = 24, PageMonOsd = 25, PageNet = 27, PageDelay = 28, PageOpt = 29, PageGames = 30, PageApps = 32, PageStream = 33, PageDns = 34, PageMouseRgb = 35, PageKbRgb = 36, PagePadRgb = 37, PageLag = 38, PageLook = 39, PagePc = 41, PageAppConf = 43, PageGs = 44, PageGsBtns = 45, PageGameSet = 46, PageYourPc = 47;
 
         // Polling rate + DPI control (Logitech mice)
         Label rateLabel, rateNow, dpiNow, kbLabel;
@@ -17490,6 +17700,7 @@ namespace MouseSettingsApp
             ApplyDevices(Devices.Detect(), false);
             if (!StoreBuild.On) StartUpdateTimer();
             int lastPage = Store.LastPage - 1, startGroup = Store.StartGroup;
+            if (lastPage == 40 || lastPage == 26) lastPage = PageLook;   // Background and Layout are part of Customize now
             ApplyNavLayout(false);
             navButtons[4].Sub = "Network adapters"; navButtons[6].Sub = AppModeText();
             LoadNetwork();       // fills in the Network entry in the sidebar
@@ -17623,8 +17834,8 @@ namespace MouseSettingsApp
         }
 
         // Sidebar groups: pages in each group are reached with the tabs along the top.
-        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 19, 45, 21, 14 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new[] { 48 }, new[] { 13, 39, 40, 26 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // 2.0.124: the controller has three tabs, Setup, Buttons and Test (pages 15-18, 22 and 37 became parts of them)   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
-        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", null, null, null, null, "Setup", "Key test", "Buttons", null, "Settings", "Screen test", "Monitor menu", "Layout", "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", null, "Lag test", "Look", "Background", "Whole PC", null, "App settings", "Setup", "Buttons", "Game settings", "Your PC", "Community", "GPU" };
+        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 19, 45, 21, 14 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new[] { 48 }, new[] { 13, 39 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // 2.0.124: the controller has three tabs, Setup, Buttons and Test (pages 15-18, 22 and 37 became parts of them)   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
+        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", null, null, null, null, "Setup", "Key test", "Buttons", null, "Settings", "Screen test", "Monitor menu", null, "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", null, "Lag test", "Customize", null, "Whole PC", null, "App settings", "Setup", "Buttons", "Game settings", "Your PC", "Community", "GPU" };
         readonly int[] groupLast = { 0, 6, 44, 23, 27, 28, 32, 47, 46, 48, 13 };
         static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9", "\uE716", "\uE950" };
         Panel tabBar;
@@ -17637,7 +17848,7 @@ namespace MouseSettingsApp
         bool PageAvailable(int page)
         {
             if (!Groups.Any(g => g.Contains(page))) return false;   // not in the sidebar (like the old Auto switch page)
-            if (GroupHidden(GroupOf(page))) return false;            // its section is hidden on the Layout tab
+            if (GroupHidden(GroupOf(page))) return false;            // its section is hidden on the Customize tab
             if (devs == null) return true;
             if (page == PageKr || page == PageKt || page == PageKl) return devs.KeyboardGrava;
             // GameSir pads have their own Setup and Buttons pages, laid out like GameSir Connect. Test is the same for every controller.
@@ -17843,9 +18054,7 @@ namespace MouseSettingsApp
             BuildMorePage(pages[0], pages[1], pages[2]);   // the old More tab's settings, spread over Pointer, Clicking and Scrolling
             TravelGrid.NameOf = KeyName;
             BuildAppPage(pages[PageApp]);
-            BuildLayoutPage(pages[PageLayout]);
-            BuildLookPage(pages[PageLook]);
-            BuildBackgroundPage(pages[PageBg]);
+            BuildCustomizePage(pages[PageLook]);
             BuildNetworkPage(pages[PageNet]);
             BuildDelayPage(pages[PageDelay]);
             BuildOptPage(pages[PageOpt]);
@@ -17953,6 +18162,7 @@ namespace MouseSettingsApp
             if (baseClient.IsEmpty) box.Bounds = r; else Place(box, r);
         }
         void StackPadTest() { StackPadParts(pages[PageCt], padTest); }
+        void StackCustomize() { StackPadParts(pages[PageLook], custom); }
         void StackPadSetup() { StackPadParts(pages[PagePs], padSetup); }
 
         void BuildPadTest(Panel page)
@@ -26898,7 +27108,7 @@ namespace MouseSettingsApp
                 snapping = false;
             }
         }
-        // ---------------- Layout tab (next to App): where the sidebar is, how it looks, which sections it shows, where Axiontune opens
+        // ---------------- Customize tab, sidebar part: where the sidebar is, how it looks, which sections it shows, where Axiontune opens
 
         bool navRight = Store.NavSide == 1, navCompact = Store.NavCompact;
         int navSide = Store.NavSide;                 // 0 left, 1 right, 2 top, 3 bottom
@@ -27006,39 +27216,36 @@ namespace MouseSettingsApp
             if (GroupHidden(GroupOf(curPage))) SelectPage(curPage);
         }
 
-        void BuildLayoutPage(Panel p)
+        void BuildSidebarPart(Panel p)
         {
-            AddTitle(p, "Layout");
-            p.Controls.Add(new Label { Text = "Change how Axiontune's window is laid out. Changes show right away and are saved.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 46), Size = new Size(650, 22) });
-
-            p.Controls.Add(new Label { Text = "Sidebar place", Font = Ui.Bold, Location = new Point(0, 84), Size = new Size(300, 26) });
+            Heading(p, "Sidebar place", 42);
             string[] sideNames = { "Left", "Right", "Top", "Bottom" };
             layoutSideBtns = new Button[sideNames.Length];
             for (int i = 0; i < sideNames.Length; i++)
             {
                 int side = i;
-                var b = Ui.MakeButton(sideNames[i], new Rectangle(i * 162, 114, 150, 42), false);
+                var b = Ui.MakeButton(sideNames[i], new Rectangle(i * 162, 72, 150, 42), false);
                 b.Click += delegate { SetNavSide(side); SetStatus("Sidebar moved to the " + sideNames[side].ToLowerInvariant() + " - saved."); };
                 layoutSideBtns[i] = b; p.Controls.Add(b);
             }
 
-            p.Controls.Add(new Label { Text = "Sidebar style", Font = Ui.Bold, Location = new Point(0, 174), Size = new Size(300, 26) });
+            Heading(p, "Sidebar style", 132);
             layoutStyleBtns = new Button[2];
             for (int i = 0; i < 2; i++)
             {
                 bool compact = i == 1;
-                var b = Ui.MakeButton(compact ? "Compact (icons only)" : "Full (names and devices)", new Rectangle(i * 222, 204, 210, 42), false);
+                var b = Ui.MakeButton(compact ? "Compact (icons only)" : "Full (names and devices)", new Rectangle(i * 222, 162, 210, 42), false);
                 b.Click += delegate { navCompact = compact; try { Store.NavCompact = compact; } catch { } ApplyNavLayout(true); UpdateLayoutButtons(); SetStatus((compact ? "Compact sidebar: point at an icon to see its name" : "Full sidebar") + " - saved."); };
                 layoutStyleBtns[i] = b; p.Controls.Add(b);
             }
 
-            p.Controls.Add(new Label { Text = "Show in the sidebar", Font = Ui.Bold, Location = new Point(0, 264), Size = new Size(300, 26) });
+            Heading(p, "Show in the sidebar", 222);
             layoutShowBtns = new Button[SectionNames.Length];
             int slot = 0;
             for (int i = 0; i < SectionNames.Length; i++)
             {
                 int g = i;
-                var b = Ui.MakeButton(SectionNames[i], new Rectangle(slot * 94, 294, 89, 42), false);
+                var b = Ui.MakeButton(SectionNames[i], new Rectangle(slot * 94, 252, 89, 42), false);
                 b.Visible = Groups[i].Length > 0; if (b.Visible) slot++;
                 b.Click += delegate
                 {
@@ -27050,21 +27257,21 @@ namespace MouseSettingsApp
                 };
                 layoutShowBtns[i] = b; p.Controls.Add(b);
             }
-            p.Controls.Add(new Label { Text = "Highlighted ones show. App always stays, so you can get back here.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 342), Size = new Size(650, 22) });
+            p.Controls.Add(new Label { Text = "Highlighted ones show. App always stays, so you can get back here.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 300), Size = new Size(650, 22) });
 
-            p.Controls.Add(new Label { Text = "Open Axiontune on", Font = Ui.Bold, Location = new Point(0, 380), Size = new Size(300, 26) });
+            Heading(p, "Open Axiontune on", 338);
             layoutStartBtns = new Button[SectionNames.Length + 1];
             int slot2 = 0;
             for (int i = 0; i < layoutStartBtns.Length; i++)
             {
                 int sg = i;
-                var b = Ui.MakeButton(i == 0 ? "Last page" : SectionNames[i - 1], new Rectangle(slot2 * 83, 410, 78, 42), false);
+                var b = Ui.MakeButton(i == 0 ? "Last page" : SectionNames[i - 1], new Rectangle(slot2 * 83, 368, 78, 42), false);
                 b.Visible = i == 0 || Groups[i - 1].Length > 0; if (b.Visible) slot2++;
                 b.Click += delegate { try { Store.StartGroup = sg; } catch { } UpdateLayoutButtons(); SetStatus("Axiontune will open on " + (sg == 0 ? "the last page you used" : SectionNames[sg - 1]) + " - saved."); };
                 layoutStartBtns[i] = b; p.Controls.Add(b);
             }
 
-            var reset = Ui.MakeButton("Reset layout", new Rectangle(0, 486, 200, 40), false);
+            var reset = Ui.MakeButton("Reset layout", new Rectangle(0, 430, 200, 40), false);
             reset.Click += delegate
             {
                 navCompact = false; navHidden = 0;
@@ -27172,7 +27379,7 @@ namespace MouseSettingsApp
                 p.Controls.Add(signOut);
                 p.Controls.Add(new Label { Text = "Sign out removes your Discord info.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(486, 331), Size = new Size(176, 40), UseMnemonic = false });
             }
-            p.Controls.Add(new Label { Text = "Colors, corners, size and font are on the Look tab.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(156, 430), Size = new Size(276, 48), UseMnemonic = false });
+            p.Controls.Add(new Label { Text = "Colors, corners, size and font are on the Customize tab.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(156, 430), Size = new Size(276, 48), UseMnemonic = false });
 
             var quit = Ui.MakeButton("Quit Axiontune", new Rectangle(0, 392, 130, 34), false);
             quit.Click += delegate { QuitApp(); };
@@ -27993,7 +28200,7 @@ namespace MouseSettingsApp
             SetStatus((mode == 2 ? "Following Windows (" + (dark ? "dark" : "light") + " right now)" : Ui.ModeNames[mode] + " mode") + " - saved.");
         }
 
-        // ------------------------------------------------------------------ Look tab
+        // ------------------------------------------------------------------ Customize tab
         Button[] cornerBtns, sizeBtns, fontBtns;
         Button fontRestart;
         Label fontNote;
@@ -28022,26 +28229,126 @@ namespace MouseSettingsApp
             return row;
         }
 
-        void BuildLookPage(Panel p)
+        // ---------------- Customize tab: whole looks on top, every detail under them. The parts are stacked like the controller tabs.
+        readonly List<PadPart> custom = new List<PadPart>();
+        LookCard[] readyCards, ownCards;
+        Button lookBack;
+
+        void BuildCustomizePage(Panel page)
         {
-            AddTitle(p, "Look");
-            Heading(p, "Mode", 40);
+            BuildLooksPart(AddPadPart(page, custom, "Looks", () => 298));
+            BuildOwnLooksPart(AddPadPart(page, custom, "Your own looks", () => 158));
+            BuildColorsPart(AddPadPart(page, custom, "Mode and color", () => 220));
+            BuildBackgroundPart(AddPadPart(page, custom, "Moving background", () => Backdrop.On ? 574 : 180));
+            BuildShapePart(AddPadPart(page, custom, "Corners, size and font", () => Store.UiFont != fontAtStart ? 312 : 286));
+            BuildSidebarPart(AddPadPart(page, custom, "Sidebar and first page", () => 480));
+            FitPadParts(custom);
+            StackCustomize();
+            UpdateLookButtons();
+        }
+
+        void BuildLooksPart(Panel p)
+        {
+            lookBack = Ui.MakeButton("Undo last look", new Rectangle(490, 4, 150, 32), false);
+            lookBack.Font = Ui.Small;
+            lookBack.Click += delegate { var l = Store.SavedLook(0); if (l != null) UseLook(l, "Your look from before is back"); };
+            p.Controls.Add(lookBack);
+            p.Controls.Add(new Label { Text = "One click changes colors, corners and background. Size, font and sidebar stay as they are.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 38), Size = new Size(640, 22), UseMnemonic = false });
+            readyCards = new LookCard[Look.Ready.Length];
+            for (int i = 0; i < readyCards.Length; i++)
+            {
+                var l = Look.Ready[i];
+                var c = new LookCard { Look = l, Text = l.Name, Bounds = new Rectangle((i % 4) * 163, 66 + (i / 4) * 116, 151, 108) };
+                c.Picked += delegate { UseLook(l, "Look: " + l.Name); };
+                readyCards[i] = c;
+                p.Controls.Add(c);
+            }
+        }
+
+        void BuildOwnLooksPart(Panel p)
+        {
+            ownCards = new LookCard[4];
+            for (int i = 0; i < ownCards.Length; i++)
+            {
+                int slot = i + 1;
+                var c = new LookCard { Own = true, Text = "My look " + slot, Bounds = new Rectangle(i * 163, 42, 151, 108) };
+                c.Picked += delegate
+                {
+                    if (c.Look != null) { UseLook(c.Look, c.Text); return; }
+                    SaveOwnLook(slot, Store.LookNow(), c.Text + " is saved. Click it any time to get this look back.");
+                };
+                c.Deleted += delegate { SaveOwnLook(slot, null, c.Text + " is deleted. The app keeps the look it has now."); };
+                ownCards[i] = c;
+                p.Controls.Add(c);
+                ShowOwnLook(slot);
+            }
+        }
+
+        void ShowOwnLook(int slot)
+        {
+            var c = ownCards[slot - 1];
+            Look l = null;
+            try { l = Store.SavedLook(slot); } catch { }
+            if (l != null) l.Name = c.Text;
+            c.Look = l;
+        }
+
+        void SaveOwnLook(int slot, Look l, string done)
+        {
+            try { Store.SaveLook(slot, l); }
+            catch (Exception ex) { SetStatus("That couldn't be saved: " + ex.Message); return; }
+            ShowOwnLook(slot);
+            UpdateLookButtons();
+            SetStatus(done);
+        }
+
+        // Changes the whole app to a look and remembers the one before it.
+        void UseLook(Look l, string done)
+        {
+            var before = Store.LookNow();
+            if (l.Same(before)) { SetStatus("The app already has this look."); return; }
+            try { Store.SetLook(l, before); }
+            catch (Exception ex) { SetStatus("That look couldn't be saved: " + ex.Message); return; }
+            if (l.Theme == Ui.CustomTheme) Ui.Custom = Color.FromArgb(255, Color.FromArgb(l.Rgb));
+            Ui.SetCorners(l.Corners);
+            Backdrop.Style = l.Style;
+            if (l.Style > 0) { Backdrop.Tint = l.Tint; Backdrop.Area = l.Area; Backdrop.Speed = l.Speed; Backdrop.Strength = l.Strength; }
+            ApplyPalette(() => { Ui.ApplyMode(Ui.ModeIsDark(l.Mode), l.Mode == Ui.GalaxyMode); Ui.ApplyTheme(l.Theme); });
+            foreach (var sw in swatches) sw.Selected = sw.Index == l.Theme;
+            colorWheel.SetColor(Ui.Accent);
+            colorBar.Invalidate();
+            ShowPickedColor(true);
+            RestartBackdrop();
+            SetStatus(done + " - saved.");
+        }
+
+        void UpdateLookCards()
+        {
+            if (readyCards == null || ownCards == null) return;
+            var now = Store.LookNow();
+            var before = Store.SavedLook(0);
+            foreach (var c in readyCards) c.Selected = c.Look.Same(now);
+            foreach (var c in ownCards) c.Selected = c.Look != null && c.Look.Same(now);
+            lookBack.Visible = before != null && !before.Same(now);
+        }
+
+        void BuildColorsPart(Panel p)
+        {
             modeBtns = new Button[Ui.ModeNames.Length];
             int[] order = { 0, 1, 3, 2 };                     // Light, Dark, Galaxy, Match Windows
             for (int k = 0; k < order.Length; k++)
             {
                 int idx = order[k];
-                var b = Ui.MakeButton(Ui.ModeNames[idx], new Rectangle(k * 162, 68, 150, 40), false);
+                var b = Ui.MakeButton(Ui.ModeNames[idx], new Rectangle(k * 162, 42, 150, 40), false);
                 b.Click += delegate { ChangeMode(idx); };
                 modeBtns[idx] = b;
                 p.Controls.Add(b);
             }
 
-            Heading(p, "App color", 124);
-            colorWheel = new ColorWheel { Bounds = new Rectangle(0, 152, 112, 112) };
+            colorWheel = new ColorWheel { Bounds = new Rectangle(0, 98, 112, 112) };
             colorWheel.SetColor(Ui.Accent);
-            colorBar = new BrightBar { Wheel = colorWheel, Bounds = new Rectangle(156, 204, 380, 30) };
-            colorText = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(164, 240), Size = new Size(480, 26), UseMnemonic = false };
+            colorBar = new BrightBar { Wheel = colorWheel, Bounds = new Rectangle(156, 150, 380, 30) };
+            colorText = new Label { Font = Ui.Bold, ForeColor = Ui.Accent, Location = new Point(164, 186), Size = new Size(480, 26), UseMnemonic = false };
             colorWheel.Changing += delegate { colorBar.Invalidate(); ShowPickedColor(false); };
             colorBar.Changing += delegate { ShowPickedColor(false); };
             colorWheel.Picked += delegate { UseWheelColor(); };
@@ -28051,7 +28358,7 @@ namespace MouseSettingsApp
             var tips = Ui.Tip();
             for (int i = 0; i < swatches.Length; i++)
             {
-                var sw = new ThemeSwatch { Index = i, Bounds = new Rectangle(160 + i * 46, 152, 42, 42), Selected = i == Ui.Theme };
+                var sw = new ThemeSwatch { Index = i, Bounds = new Rectangle(160 + i * 46, 98, 42, 42), Selected = i == Ui.Theme };
                 int idx = i;
                 sw.Click += delegate { ChangeTheme(idx); };
                 tips.SetToolTip(sw, Ui.ThemeNames[i]);
@@ -28059,9 +28366,12 @@ namespace MouseSettingsApp
                 p.Controls.Add(sw);
             }
             ShowPickedColor(true);
+        }
 
-            Heading(p, "Corners", 286);
-            cornerBtns = ChoiceRow(p, new[] { "Angled", "Rounded", "Square", "Extra round" }, 314, 150, i =>
+        void BuildShapePart(Panel p)
+        {
+            Heading(p, "Corners", 42);
+            cornerBtns = ChoiceRow(p, new[] { "Angled", "Rounded", "Square", "Extra round" }, 70, 150, i =>
             {
                 try { Store.Corners = CornerOrder[i]; } catch { }
                 Ui.SetCorners(CornerOrder[i]);
@@ -28070,8 +28380,8 @@ namespace MouseSettingsApp
                 SetStatus("Corners: " + cornerBtns[i].Text + " - saved.");
             });
 
-            Heading(p, "App size", 370);
-            sizeBtns = ChoiceRow(p, new[] { "90%", "100%", "115%", "130%" }, 398, 150, i =>
+            Heading(p, "App size", 126);
+            sizeBtns = ChoiceRow(p, new[] { "90%", "100%", "115%", "130%" }, 154, 150, i =>
             {
                 int idx = SizeOrder[i];
                 try { Store.UiSize = idx; } catch { }
@@ -28082,24 +28392,26 @@ namespace MouseSettingsApp
                 SetStatus("App size " + sizeBtns[i].Text + " - saved. A bigger window makes it a little bigger still.");
             });
 
-            Heading(p, "Font", 454);
-            fontBtns = ChoiceRow(p, new[] { "Clean", "Gamer" }, 482, 150, i =>
+            Heading(p, "Font", 210);
+            fontBtns = ChoiceRow(p, new[] { "Clean", "Gamer" }, 238, 150, i =>
             {
                 try { Store.UiFont = i; } catch { }
                 UpdateLookButtons();
+                StackCustomize();
                 SetStatus(i == fontAtStart ? "Font kept as it is." : "Font saved. It changes when Axiontune restarts.");
             });
             for (int i = 0; i < fontBtns.Length; i++) fontBtns[i].Font = new Font(Ui.FontChoices[i], 10F);
-            fontRestart = Ui.MakeButton("Restart now", new Rectangle(324, 482, 150, 40), true);
+            fontRestart = Ui.MakeButton("Restart now", new Rectangle(324, 238, 150, 40), true);
             fontRestart.Click += delegate { RestartAfterExit = true; QuitApp(); };
             p.Controls.Add(fontRestart);
-            fontNote = new Label { Text = "The new font shows after Axiontune restarts.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 530), Size = new Size(640, 22), UseMnemonic = false };
+            fontNote = new Label { Text = "The new font shows after Axiontune restarts.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 284), Size = new Size(640, 22), UseMnemonic = false };
             p.Controls.Add(fontNote);
             UpdateLookButtons();
         }
 
         void UpdateLookButtons()
         {
+            UpdateLookCards();
             if (cornerBtns == null) return;
             int cn = Store.Corners, sz = Store.UiSize, fn = Store.UiFont;
             for (int i = 0; i < cornerBtns.Length; i++) StyleChoice(cornerBtns[i], CornerOrder[i] == cn);
@@ -28108,7 +28420,9 @@ namespace MouseSettingsApp
             fontRestart.Visible = fontNote.Visible = fn != fontAtStart;
         }
 
-        // ------------------------------------------------------------------ Background tab
+        // ------------------------------------------------------------------ Customize tab, moving background part
+        Control[] bgDetails;
+        bool bgDetailsShown;
         Button[] bgStyleBtns, bgTintBtns, bgAreaBtns, bgSpeedBtns, bgStrengthBtns, bgFpsBtns;
         static readonly int[] BgFpsValues = { 20, 30, 45, 60 };
         Label bgFpsWarn;
@@ -28119,28 +28433,27 @@ namespace MouseSettingsApp
         int bgTicks;
         readonly List<Control> bgSeeThrough = new List<Control>();
 
-        void BuildBackgroundPage(Panel p)
+        void BuildBackgroundPart(Panel p)
         {
-            AddTitle(p, "Background");
-            p.Controls.Add(new Label { Text = "A moving background behind the sidebar or the whole window. It pauses while a game is open and when Axiontune is minimized, so it never costs you frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 40), Size = new Size(650, 40), UseMnemonic = false });
-            Heading(p, "Style", 84);
+            p.Controls.Add(new Label { Text = "A moving background behind the sidebar or the whole window. It pauses while a game is open and when Axiontune is minimized, so it never costs you frames.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 38), Size = new Size(640, 40), UseMnemonic = false });
             bgStyleBtns = new Button[Backdrop.Names.Length];
             for (int i = 0, slot = 0; i < bgStyleBtns.Length; i++)
             {
                 if (Backdrop.Names[i] == null) continue;   // a style that was taken out
                 int idx = i;
-                var b = Ui.MakeButton(Backdrop.Names[i], new Rectangle((slot % 5) * 130, 112 + (slot / 5) * 48, 122, 40), false);
+                var b = Ui.MakeButton(Backdrop.Names[i], new Rectangle((slot % 5) * 130, 84 + (slot / 5) * 48, 122, 40), false);
                 b.Click += delegate { SetBgStyle(idx); };
                 bgStyleBtns[i] = b;
                 p.Controls.Add(b);
                 slot++;
             }
-            Heading(p, "Color", 204);
+            int always = p.Controls.Count;      // what comes after this only shows while a background is on
+            Heading(p, "Color", 188);
             bgTintBtns = new Button[Backdrop.TintNames.Length];
             for (int i = 0; i < bgTintBtns.Length; i++)
             {
                 int idx = i;
-                var b = Ui.MakeButton(Backdrop.TintNames[i], new Rectangle(i * 108, 230, 100, 34), false);
+                var b = Ui.MakeButton(Backdrop.TintNames[i], new Rectangle(i * 108, 214, 100, 34), false);
                 b.Click += delegate
                 {
                     try { Store.BgTint = idx; } catch { }
@@ -28153,8 +28466,8 @@ namespace MouseSettingsApp
                 p.Controls.Add(b);
             }
 
-            Heading(p, "Where", 270).Width = 300;
-            bgAreaBtns = ChoiceRow(p, new[] { "Sidebar only", "Whole window" }, 298, 150, i =>
+            Heading(p, "Where", 254).Width = 300;
+            bgAreaBtns = ChoiceRow(p, new[] { "Sidebar only", "Whole window" }, 282, 150, i =>
             {
                 try { Store.BgArea = i; } catch { }
                 Backdrop.Area = i;
@@ -28162,43 +28475,52 @@ namespace MouseSettingsApp
                 SetStatus(i == 0 ? "The background moves behind the sidebar - saved." : "The background moves behind the whole window - saved.");
             });
             // Speed and Strength side by side, so Frame rate fits on the card too
-            Heading(p, "Speed", 352).Width = 300;
-            bgSpeedBtns = ChoiceRow(p, new[] { "Slow", "Normal", "Fast" }, 380, 98, i =>
+            Heading(p, "Speed", 336).Width = 300;
+            bgSpeedBtns = ChoiceRow(p, new[] { "Slow", "Normal", "Fast" }, 364, 98, i =>
             {
                 try { Store.BgSpeed = i; } catch { }
                 Backdrop.Speed = i;
                 UpdateBgButtons();
             });
-            var strHead = Heading(p, "Strength", 352); strHead.Left = 336; strHead.Width = 300;
-            bgStrengthBtns = ChoiceRow(p, new[] { "Subtle", "Medium", "Strong" }, 380, 98, i =>
+            var strHead = Heading(p, "Strength", 336); strHead.Left = 322; strHead.Width = 300;
+            bgStrengthBtns = ChoiceRow(p, new[] { "Subtle", "Medium", "Strong" }, 364, 98, i =>
             {
                 try { Store.BgStrength = i; } catch { }
                 Backdrop.Strength = i;
                 RestartBackdrop();
             });
-            foreach (var sb in bgStrengthBtns) sb.Left += 336;
-            Heading(p, "Frame rate", 434);
-            bgFpsBtns = ChoiceRow(p, new[] { "20 fps", "30 fps", "45 fps", "60 fps" }, 462, 150, i =>
+            foreach (var sb in bgStrengthBtns) sb.Left += 322;
+            Heading(p, "Frame rate", 418);
+            bgFpsBtns = ChoiceRow(p, new[] { "20 fps", "30 fps", "45 fps", "60 fps" }, 446, 150, i =>
             {
                 try { Store.BgFps = i; } catch { }
                 RestartBackdrop();
                 UpdateBgButtons();
                 SetStatus("Background at " + BgFpsValues[i] + " frames a second - saved.");
             });
-            bgFpsWarn = new Label { Font = Ui.Small, Location = new Point(0, 506), Size = new Size(650, 22), UseMnemonic = false, AutoEllipsis = true };
+            bgFpsWarn = new Label { Font = Ui.Small, Location = new Point(0, 490), Size = new Size(650, 22), UseMnemonic = false, AutoEllipsis = true };
             p.Controls.Add(bgFpsWarn);
-            chkBgAlways = MakeToggle(p, "Keep moving when Axiontune isn't in front", "Normally it pauses when you click another window. An open game always pauses it.", 532);
+            chkBgAlways = MakeToggle(p, "Keep moving when Axiontune isn't in front", "Normally it pauses when you click another window. An open game always pauses it.", 516);
             chkBgAlways.Checked = Store.BgAlways;
             chkBgAlways.CheckedChanged += delegate
             {
                 try { Store.BgAlways = chkBgAlways.Checked; } catch { }
                 Backdrop.Always = chkBgAlways.Checked;
             };
+            bgDetails = p.Controls.Cast<Control>().Skip(always).ToArray();
+            foreach (var c in bgDetails) c.Visible = false;
         }
 
         void UpdateBgButtons()
         {
-            if (bgStyleBtns == null) return;
+            if (bgDetails == null) return;
+            if (bgDetailsShown != Backdrop.On)
+            {
+                bgDetailsShown = Backdrop.On;
+                foreach (var c in bgDetails) c.Visible = bgDetailsShown;
+                StackCustomize();
+            }
+            UpdateLookCards();
             for (int i = 0; i < bgStyleBtns.Length; i++) if (bgStyleBtns[i] != null) StyleChoice(bgStyleBtns[i], i == Backdrop.Style);
             for (int i = 0; i < bgTintBtns.Length; i++) StyleChoice(bgTintBtns[i], i == Backdrop.Tint);
             for (int i = 0; i < bgAreaBtns.Length; i++) StyleChoice(bgAreaBtns[i], i == Backdrop.Area);
@@ -29090,8 +29412,8 @@ namespace MouseSettingsApp
             baseClient = ClientSize;                 // the normal size (after Windows scaling)
             baseMin = Size;
             MinimumSize = Size;
+            foreach (Control c in Controls) layoutBase[c] = c.Bounds;   // before ApplyMinSize: a bigger App size grows the window, which already moves everything
             ApplyMinSize();
-            foreach (Control c in Controls) layoutBase[c] = c.Bounds;
             zoomApplying = true;
             try { foreach (Control c in Controls) ZoomTree(c, true); } finally { zoomApplying = false; }
             ControlAdded += (s, ev) => { if (!zoomApplying && Ui.Zoom != 1f) ApplyLayout(); };
@@ -29109,7 +29431,7 @@ namespace MouseSettingsApp
             catch { }
             sizeRestored = true;
             ApplyLayout();
-            StackPadTest(); StackPadSetup();
+            StackPadTest(); StackPadSetup(); StackCustomize();
             InitBackdrop();
         }
 
@@ -29179,7 +29501,7 @@ namespace MouseSettingsApp
             }
             finally { zoomApplying = false; }
             ResumeLayout();
-            if (rezoom && zoomBase.Count > 0) { StackPadTest(); StackPadSetup(); }   // back in place if they were scrolled
+            if (rezoom && zoomBase.Count > 0) { StackPadTest(); StackPadSetup(); StackCustomize(); }   // back in place if they were scrolled
             if (rezoom) Invalidate(true);
             else Invalidate(false);   // the page card moved with the page
         }
@@ -31603,9 +31925,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.127";
+        public const string Version = "2.0.128";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Game settings: the tips box no longer cuts its last line in half.";
+        public const string WhatsNew = "App: Look, Background and Layout are one Customize tab now. Pick a whole look in one click, save up to four of your own, and undo the last one. Your settings stay as they are. Also fixed: starting with app size 115% or 130% made pages too big.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
