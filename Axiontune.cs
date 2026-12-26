@@ -2918,9 +2918,9 @@ namespace MouseSettingsApp
         static int?[] PlanValues(string plan, string group, string setting)
         {
             string o = PowerCfg("/query " + plan + " " + group + " " + setting);
-            var ac = Regex.Match(o, @"Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)");
-            var dc = Regex.Match(o, @"Current DC Power Setting Index:\s*0x([0-9a-fA-F]+)");
-            return new[] { ac.Success ? (int?)Convert.ToInt32(ac.Groups[1].Value, 16) : null, dc.Success ? (int?)Convert.ToInt32(dc.Groups[1].Value, 16) : null };
+            // The last two 0x numbers are the plugged-in and battery values, whatever language Windows is in.
+            var hex = Regex.Matches(o, @"0x([0-9a-fA-F]{8})\b").Cast<Match>().Select(m => (int?)Convert.ToInt32(m.Groups[1].Value, 16)).ToList();
+            return hex.Count < 2 ? new int?[] { null, null } : new[] { hex[hex.Count - 2], hex[hex.Count - 1] };
         }
         static void SetPlanValue(string plan, string group, string setting, int ac, int dc)
         {
@@ -3413,23 +3413,31 @@ namespace MouseSettingsApp
         }
 
         // Sets each of these to what's best for games. The Store version asks Windows once for all the whole-PC ones together.
-        public static void BestAll(List<Item> todo)
+        // One that Windows refuses doesn't stop the others. Returns how many couldn't be changed.
+        public static int BestAll(List<Item> todo)
         {
+            int bad = 0;
 #if STORE
             if (!AdminStart.IsAdmin)
             {
-                foreach (var it in todo.Where(x => !x.Admin)) Change(it, it.Best);
+                foreach (var it in todo.Where(x => !x.Admin)) try { Change(it, it.Best); } catch { bad++; }
                 var adm = todo.Where(x => x.Admin).ToList();
-                if (adm.Count == 0) return;
+                if (adm.Count == 0) return bad;
                 var before = LoadBackup(); var b = LoadBackup();
                 foreach (var it in adm) if (!b.ContainsKey(it.Key)) b[it.Key] = it.Raw();
                 SaveBackup(b);
                 try { AsAdmin(new[] { "p" }.Concat(adm.Select(it => "s\t" + it.Key + "\t" + (it.Best ? "1" : "0"))).ToList()); }
-                catch { SaveBackup(before); throw; }
-                return;
+                catch
+                {
+                    // Undo keeps the old value of the ones that did change
+                    foreach (var it in adm) try { if (!before.ContainsKey(it.Key) && it.Raw() == b[it.Key]) b.Remove(it.Key); } catch { }
+                    SaveBackup(b); throw;
+                }
+                return bad;
             }
 #endif
-            foreach (var it in todo) Change(it, it.Best);
+            foreach (var it in todo) try { Change(it, it.Best); } catch { bad++; }
+            return bad;
         }
 
 #if STORE
@@ -4489,7 +4497,7 @@ namespace MouseSettingsApp
     // DNS tab: times real lookups to the big public DNS services and the current one from this PC, and sets the fastest.
     static class DnsTune
     {
-        public class Provider { public string Name, Note; public string[] V4, V6; public bool Current; }
+        public class Provider { public string Name, Note; public string[] V4, V6; public bool Current; public string Other; }   // Other: the service a leftover IPv6 DNS belongs to
 
         public static readonly Provider[] Public =
         {
@@ -4567,11 +4575,19 @@ namespace MouseSettingsApp
         public static List<Result> Test(Adapter a)
         {
             var list = Public.Select(p => new Provider { Name = p.Name, Note = p.Note, V4 = p.V4, V6 = p.V6 }).ToList();
-            var cur = a == null ? null : a.Dns.Where(d => !Public.Any(p => p.V4.Contains(d) || p.V6.Contains(d))).ToArray();
+            // Windows can hold IPv4 and IPv6 DNS of different services: the first IPv4 one says which service is in use.
+            string main = a == null ? null : a.Dns.FirstOrDefault(d => !d.Contains(":")) ?? a.Dns.FirstOrDefault();
+            var cur = main == null || Public.Any(p => p.V4.Contains(main) || p.V6.Contains(main)) ? null : a.Dns.Where(d => !Public.Any(p => p.V4.Contains(d) || p.V6.Contains(d))).ToArray();
             if (cur != null && cur.Length > 0)
                 list.Insert(0, new Provider { Name = a.Manual ? "Your DNS now" : "Your router / internet provider", Current = true, Note = "What this PC uses now (" + string.Join(", ", cur.Take(2)) + ").",
                     V4 = cur.Where(d => !d.Contains(":")).ToArray(), V6 = cur.Where(d => d.Contains(":")).ToArray() });
-            foreach (var p in list) if (a != null && a.Dns.Any(d => p.V4.Contains(d) || p.V6.Contains(d))) p.Current = true;
+            foreach (var p in list)
+                if (main != null && (p.V4.Contains(main) || p.V6.Contains(main)))
+                {
+                    p.Current = true;
+                    var other = Public.FirstOrDefault(q => q.Name != p.Name && a.Dns.Any(d => q.V6.Contains(d)));
+                    if (other != null && Public.Any(q => q.Name == p.Name)) p.Other = other.Name;
+                }
             var results = new List<Result>();
             foreach (var p in list)
             {
@@ -4619,11 +4635,12 @@ namespace MouseSettingsApp
                     : code == 3 ? "Windows didn't keep the new DNS. A VPN or security program may be controlling it." : "Windows refused to change the DNS (error " + code + ").";
             }
 #endif
+            string v4 = servers == null ? null : servers.FirstOrDefault(s => !s.Contains(":"));   // none: an IPv6-only list has nothing to check here
             string script = "$ErrorActionPreference='Stop'; "
                 + (servers == null ? "Set-DnsClientServerAddress -InterfaceAlias '" + a.Alias + "' -ResetServerAddresses; "
                                    : "Set-DnsClientServerAddress -InterfaceAlias '" + a.Alias + "' -ServerAddresses @(" + string.Join(",", servers.Select(s => "'" + s + "'")) + "); ")
                 + "Clear-DnsClientCache"
-                + (servers == null ? "" : "; $now = @((Get-DnsClientServerAddress -InterfaceAlias '" + a.Alias + "' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses); if ($now.Count -gt 0 -and $now -notcontains '" + servers.First(s => !s.Contains(":")) + "') { exit 3 }");
+                + (v4 == null ? "" : "; $now = @((Get-DnsClientServerAddress -InterfaceAlias '" + a.Alias + "' -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses); if ($now.Count -gt 0 -and $now -notcontains '" + v4 + "') { exit 3 }");
             string psArgs = "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy RemoteSigned -EncodedCommand " + Store.PsCode(script);
             string conhost = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "conhost.exe");
             bool headless = Store.Headless;
@@ -22546,12 +22563,12 @@ namespace MouseSettingsApp
             });
         }
 
-        int lastSearchTick = int.MinValue / 2;
+        int? lastSearchTick;   // null = not looked yet
 
         void StartLogiSearch()
         {
             if (logi != null || logiSearching) return;
-            if (Environment.TickCount - lastSearchTick < 4000) return;
+            if (lastSearchTick.HasValue && (uint)(Environment.TickCount - lastSearchTick.Value) < 4000) return;
             lastSearchTick = Environment.TickCount;
             logiSearching = true;
             if (logiPorts != null) { foreach (var port in logiPorts) port.Dispose(); logiPorts = null; }
@@ -22613,7 +22630,7 @@ namespace MouseSettingsApp
                 {
                     // You switched mice while it was looking: look again for the new one.
                     var r = found as IDisposable; if (r != null) r.Dispose();
-                    logi = null; lastSearchTick = int.MinValue / 2; StartLogiSearch(); return;
+                    logi = null; lastSearchTick = null; StartLogiSearch(); return;
                 }
                 logi = found;
                 if (logi == null)
@@ -23012,7 +23029,7 @@ namespace MouseSettingsApp
             {
                 var r = logi as IDisposable; logi = null;
                 if (r != null) { var rr = r; RunInBackground(() => { lock (logiLock) rr.Dispose(); }, () => { }); }
-                lastSearchTick = int.MinValue / 2;
+                lastSearchTick = null;
             }
             navButtons[0].Sub = logi != null ? logi.ToString() : (name ?? "Mouse");
             navButtons[0].Invalidate();
@@ -23152,7 +23169,7 @@ namespace MouseSettingsApp
         CheckBox MakeToggle(Panel page, string title, string desc, int y)
         {
             var c = new ToggleSwitch { Text = title, Font = Ui.Bold, Location = new Point(0, y), Size = new Size(640, 28) };
-            var d = new Label { Text = desc, Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(52, y + 28), Size = new Size(600, 22), Cursor = Cursors.Hand, UseMnemonic = false };
+            var d = new Label { Text = desc, Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(52, y + 28), Size = new Size(600, 22), Cursor = Cursors.Hand, UseMnemonic = false, Tag = c };   // Tag: starts under this switch's title (UnderTitle)
             d.Click += delegate { if (c.Enabled) c.Checked = !c.Checked; };
             page.Controls.Add(c);
             page.Controls.Add(d);
@@ -23821,8 +23838,10 @@ namespace MouseSettingsApp
             {
                 var todo = WinOpt.Items.Where((it, i) => optSwitches[i].Enabled && optSwitches[i].Checked != it.Best).ToList();
                 if (todo.Count == 0) { SetStatus("Everything here is already set for games."); return; }
-                Action go = () => RunOpt(() => WinOpt.BestAll(todo),
-                    todo.Count + " setting" + (todo.Count == 1 ? "" : "s") + " set for games. Restart your game to feel it. Undo puts back what you had.");
+                int bad = 0;
+                Action go = () => RunOpt(() => { bad = WinOpt.BestAll(todo); }, null, () => SetStatus(
+                    bad >= todo.Count ? "Windows refused the change. Nothing was set."
+                    : (todo.Count - bad) + " setting" + (todo.Count - bad == 1 ? "" : "s") + " set for games" + (bad > 0 ? ", " + bad + " refused by Windows" : "") + ". Restart your game to feel it. Undo puts back what you had."));
                 // The Store version says what it will change before anything happens.
                 if (StoreBuild.On) ShowConfirmBox("Set these for games? " + string.Join(", ", todo.Select(it => it.Name)) + ". Undo puts them back.", null, "Set", go);
                 else go();
@@ -23942,17 +23961,16 @@ namespace MouseSettingsApp
                               + (StoreBuild.On && n > 0 ? ": " + string.Join(", ", todo.Select(it => it.Name)) : "");
                 ShowConfirmBox("Optimize your PC? This will " + what + ".", null, "Optimize", () =>
                 {
-                    long freed = 0; int files = 0;
+                    long freed = 0; int files = 0, bad = 0;
                     string restore = null;
                     RunPc(() =>
                     {
                         // Admin settings change system-wide: make a Windows restore point first, as a safety net.
                         if (todo.Any(it => it.Admin) && AdminStart.IsAdmin) restore = PcTune.RestorePoint();
                         if (junk >= (1L << 20)) freed = PcTune.CleanJunk(out files);
-                        if (StoreBuild.On) WinOpt.BestAll(todo);   // says so when the Windows prompt is cancelled
-                        else foreach (var it in todo) try { WinOpt.Change(it, it.Best); } catch { }
+                        bad = WinOpt.BestAll(todo);   // the Store version says so when the Windows prompt is cancelled
                     },
-                        () => SetStatus((restore ?? "") + "Optimized: " + (freed > 0 ? PcTune.Size(freed) + " of junk cleaned" : "no junk to clean") + (todo.Count > 0 ? ", " + todo.Count + " Windows setting" + (todo.Count == 1 ? "" : "s") + " set for games" : "") + ". Turn off startup apps you don't need below."));
+                        () => SetStatus((restore ?? "") + "Optimized: " + (freed > 0 ? PcTune.Size(freed) + " of junk cleaned" : "no junk to clean") + (todo.Count > bad ? ", " + (todo.Count - bad) + " Windows setting" + (todo.Count - bad == 1 ? "" : "s") + " set for games" : "") + (bad > 0 ? ", " + bad + " refused by Windows" : "") + ". Turn off startup apps you don't need below."));
                 });
             };
             pcCleanBtn = Ui.MakeButton("Clean junk files", new Rectangle(188, by, 160, 44), false);
@@ -25024,7 +25042,7 @@ namespace MouseSettingsApp
             dnsBest = DnsTune.Best(rs);
             string old = Store.DnsOld;
             dnsNow.Text = a == null ? "No connected network adapter found."
-                : "Now: " + (a.Manual ? string.Join(", ", a.Dns.Take(2)) + " (set by hand)" : "automatic, from your router" + (a.Dns.Length > 0 ? " (" + a.Dns[0] + ")" : ""))
+                : "Now: " + (a.Manual ? string.Join(", ", a.Dns.OrderBy(d => d.Contains(":") ? 1 : 0).Take(2)) + " (set by hand)" : "automatic, from your router" + (a.Dns.Length > 0 ? " (" + a.Dns[0] + ")" : ""))
                   + "  ·  " + a.Kind + " (" + a.Alias + ")" + (a.Ipv6 ? "  ·  IPv6 internet" : "");
             HoldDrawing(dnsList);
             try
@@ -25047,9 +25065,8 @@ namespace MouseSettingsApp
                     ctl.Add(new Label { Text = ms, Font = Ui.Small, ForeColor = best ? Ui.Green : r.Ms < 0 || r.Failed > 1 ? DiscOrange : Ui.Muted, Location = new Point(300, y + 2), Size = new Size(240, 22), TextAlign = ContentAlignment.TopRight, UseMnemonic = false });
                     ctl.Add(new Label { Text = r.P.Note, Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, y + 26), Size = new Size(530, 22), UseMnemonic = false, AutoEllipsis = true });
                     var prov = r.P;
-                    var use = Ui.MakeButton(r.P.Current ? "In use" : "Use", new Rectangle(552, y + 6, 100, 34), false);
-                    use.Font = Ui.Small; use.Enabled = a != null && !r.P.Current && !dnsBusy && r.P.V4.Length > 0 && !r.P.Name.StartsWith("Your ");
-                    if (r.P.Current) use.Enabled = false;
+                    var use = Ui.MakeButton(r.P.Current && r.P.Other == null ? "In use" : "Use", new Rectangle(552, y + 6, 100, 34), false);
+                    use.Font = Ui.Small; use.Enabled = a != null && (!r.P.Current || r.P.Other != null) && !dnsBusy && r.P.V4.Length > 0 && !r.P.Name.StartsWith("Your ");
                     use.Click += delegate { UseDnsProvider(prov); };
                     ctl.Add(use);
                 }
@@ -25076,7 +25093,7 @@ namespace MouseSettingsApp
             if (dnsBest != null && cur != null && cur.Ms > 0) faster = cur.Ms - dnsBest.Ms;
             dnsNote.Text = rs.Count == 0 ? "Couldn't reach any DNS service. Check your connection, then Test again."
                 : dnsBest == null ? "No DNS service answered every lookup. Test again in a moment."
-                : already ? "Your DNS is already the fastest from this PC."
+                : already ? "Your DNS is already the fastest from this PC." + (dnsBest.P.Other != null ? " Your IPv6 DNS is still " + dnsBest.P.Other + ": press Use next to " + dnsBest.P.Name + " to set both." : "")
                 : "Switching to " + dnsBest.P.Name + " makes every new lookup " + (faster > 0 ? "about " + faster + " ms faster" : "faster") + ". Windows asks for your OK once.";
         }
 
@@ -25096,7 +25113,7 @@ namespace MouseSettingsApp
             dnsUseBtn.Enabled = dnsTestBtn.Enabled = dnsBackBtn.Enabled = false;
             dnsNote.Text = "Setting " + name + "... Windows may ask for your OK.";
             string err = null;
-            RunInBackground(() => { err = DnsTune.Set(a, servers); }, () =>
+            RunInBackground(() => { try { err = DnsTune.Set(a, servers); } catch (Exception ex) { err = "Couldn't change the DNS: " + ex.Message; } }, () =>
             {
                 dnsBusy = false;
                 if (firstDns && err != null && err.StartsWith("Cancelled")) try { Store.DnsOld = ""; } catch { }
@@ -25116,7 +25133,7 @@ namespace MouseSettingsApp
             dnsUseBtn.Enabled = dnsTestBtn.Enabled = dnsBackBtn.Enabled = false;
             dnsNote.Text = "Putting your old DNS back... Windows will ask for your OK.";
             string err = null;
-            RunInBackground(() => { err = DnsTune.Set(a, servers); }, () =>
+            RunInBackground(() => { try { err = DnsTune.Set(a, servers); } catch (Exception ex) { err = "Couldn't change the DNS: " + ex.Message; } }, () =>
             {
                 dnsBusy = false;
                 if (err == null) { try { Store.DnsOld = ""; } catch { } }
@@ -25965,7 +25982,7 @@ namespace MouseSettingsApp
             if (!delayOn) return;
             delayWindowOpen = Visible && WindowState != FormWindowState.Minimized;
             // Look at the USB ports again every few seconds while this tab shows, so a replugged device gets its new label.
-            if (curPage == PageDelay && delayWindowOpen && Environment.TickCount - portAt > 4000) { portAt = Environment.TickCount; CheckPorts(); }
+            if (curPage == PageDelay && delayWindowOpen && (uint)(Environment.TickCount - portAt) > 4000) { portAt = Environment.TickCount; CheckPorts(); }
             // Ask the keyboard for its rate once the window is up (asked earlier, the answer can't arrive).
             if (!kbReadAsked && IsHandleCreated) { kbReadAsked = true; if (!kbReadDone) RefreshKeyboardRate(1, r => { }); }
             double now = clock.Elapsed.TotalMilliseconds, total = 0;
@@ -26069,10 +26086,11 @@ namespace MouseSettingsApp
 
         void DelayLoop()
         {
-            int slot = -1, nextFind = 0, nextPing = 0, nextBurst = 0, nextGameCheck = 0;
+            // The tick count is negative after 25 days without a restart, so these start from now, not from 0.
+            int start = Environment.TickCount, slot = -1, nextFind = start, nextPing = start, nextBurst = start, nextGameCheck = start;
             bool gameOpen = false;   // while a game is open, Axiontune leaves the controller alone
             var lastPad = new Pad.Gamepad();
-            System.Net.IPAddress gateway = null; int nextGw = 0;
+            System.Net.IPAddress gateway = null; int nextGw = start;
             using (var ping = new System.Net.NetworkInformation.Ping())
                 while (delayOn)
                 {
@@ -27158,12 +27176,12 @@ namespace MouseSettingsApp
             var refresh = Ui.MakeButton("Refresh", new Rectangle(552, 4, 100, 30), false);
             refresh.Click += delegate { LoadCommunity(true); };
             p.Controls.Add(refresh);
-            comShow = new CheckBox { Text = "Show my setup in Community", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 46), Size = new Size(380, 28), Checked = Store.ShowSetup, UseMnemonic = false };
+            comShow = new TickBox { Text = "Show my setup in Community", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 46), Size = new Size(380, 28), Checked = Store.ShowSetup, UseMnemonic = false };
             var rules = Ui.MakeButton("Community rules", new Rectangle(500, 46, 152, 28), false);
             rules.Font = Ui.Small;
             rules.Click += delegate { OpenPage("https://github.com/zythe27/Axiontune/blob/main/TERMS.md"); };
             p.Controls.Add(rules);
-            comShare = new CheckBox { Text = "Also share my DPI, polling rate, speed and monitor Hz", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 112), Size = new Size(430, 28), Checked = Store.ShareSettings, UseMnemonic = false };
+            comShare = new TickBox { Text = "Also share my DPI, polling rate, speed and monitor Hz", Font = Ui.Base, ForeColor = Ui.Text, Location = new Point(0, 112), Size = new Size(430, 28), Checked = Store.ShareSettings, UseMnemonic = false };
             comShare.CheckedChanged += delegate
             {
                 try { Store.ShareSettings = comShare.Checked; } catch { }
@@ -27180,7 +27198,7 @@ namespace MouseSettingsApp
                 if (comShowBusy) return;
                 bool want = comShow.Checked; comShowBusy = true; comShow.Enabled = false;
                 string err = null;
-                RunInBackground(() => { err = Community.SetShown(want); if (err == null) try { Community.PushSettings(false); } catch { } }, () =>
+                RunInBackground(() => { try { err = Community.SetShown(want); } catch (Exception ex) { err = "Couldn't change it: " + ex.Message; } if (err == null) try { Community.PushSettings(false); } catch { } }, () =>
                 {
                     comShowBusy = false; comShow.Enabled = true;
                     if (err != null) { comShowBusy = true; comShow.Checked = !want; comShowBusy = false; SetStatus(err); comNote.Text = err; return; }
@@ -27222,7 +27240,7 @@ namespace MouseSettingsApp
                 if (cached.Count > 0) { FillCommunity(cached); comNote.Text = "Updating..."; }
             }
             if (comShare != null && comShare.Checked) StartLogiSearch();   // read the mouse itself, like the DPI Hz page does
-            long lastPartial = 0;
+            long lastPartial = (long)Environment.TickCount - 800;
             RunInBackground(() =>
             {
                 try { Community.PushSettings(false); } catch { }   // keeps this member's shared numbers current (nothing is sent unless they changed)
@@ -27352,7 +27370,7 @@ namespace MouseSettingsApp
             }
             string tn = u.Name.ToLowerInvariant();
             var testerSet = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-            var tcb = new CheckBox { Text = "Preview builds", Font = Ui.Small, ForeColor = Ui.BodyText, Location = new Point(490, 6), Size = new Size(130, 24), Checked = testerSet.Contains(tn) };
+            var tcb = new TickBox { Text = "Preview builds", Font = Ui.Small, ForeColor = Ui.BodyText, Location = new Point(490, 6), Size = new Size(130, 24), Checked = testerSet.Contains(tn) };
             tcb.CheckedChanged += delegate
             {
                 var cur = new HashSet<string>((Store.Testers ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
@@ -28819,7 +28837,7 @@ namespace MouseSettingsApp
             {
                 Rectangle r;
                 if (!zoomBase.TryGetValue(c, out r)) { r = c.Bounds; zoomBase[c] = r; }
-                var z = NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r);
+                var z = UnderTitle(c, r, NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r));
                 bool auto = c.AutoSize && !(c is TextBoxBase);   // a text box only sizes its height by itself
                 if (auto) { if (c.Location != z.Location) c.Location = z.Location; }
                 else if (c.Bounds != z) c.Bounds = z;
@@ -28834,11 +28852,20 @@ namespace MouseSettingsApp
             return false;
         }
 
+        // A switch's title doesn't move right when the page stretches, so the text under it stays below the title too.
+        Rectangle UnderTitle(Control c, Rectangle r, Rectangle z)
+        {
+            var sw = c.Tag as ToggleSwitch;
+            Rectangle b;
+            if (sw == null || !zoomBase.TryGetValue(sw, out b)) return z;
+            return Rectangle.FromLTRB(Ui.ZrX(b).X + (int)Math.Round((r.X - b.X) * Ui.Zoom), z.Y, z.Right, z.Bottom);
+        }
+
         // For code that moves a control after it's built: give its normal-size place.
         void Place(Control c, Rectangle r)
         {
             zoomBase[c] = r;
-            c.Bounds = NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r);
+            c.Bounds = UnderTitle(c, r, NoStretch(c) ? Ui.Zr(r) : Ui.ZrX(r));
         }
         void PlaceX(Control c, int x) { Rectangle r; if (!zoomBase.TryGetValue(c, out r)) r = c.Bounds; r.X = x; Place(c, r); }
         void PlaceX(Control c, int x, int y) { Rectangle r; if (!zoomBase.TryGetValue(c, out r)) r = c.Bounds; r.X = x; r.Y = y; Place(c, r); }
@@ -31348,9 +31375,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.121";
+        public const string Version = "2.0.122";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "New Optimization switch: Game Bar tips when a game starts.";
+        public const string WhatsNew = "Bug fixes: DNS tab, RX 9000 card rating, mouse search after long uptime, frame cap and memory numbers, and clearer results from Best for games.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -32160,6 +32187,7 @@ namespace MouseSettingsApp
                 WheelScroll.Install();
                 Application.Run(form);
                 mutex.ReleaseMutex();
+                mutex.Close();   // gone before a new copy starts, or that copy thinks this one is still open and quits
 
                 if (form.OpenTaskAfterExit)
                     AdminStart.RunTask(AdminStart.OpenTaskName);
@@ -32593,7 +32621,7 @@ namespace MouseSettingsApp
             }
             catch { }
             s.Cores = Environment.ProcessorCount;
-            try { var m = new MEMSTATUS(); if (GlobalMemoryStatusEx(m)) s.RamGb = Math.Round(m.total / 1073741824.0); } catch { }
+            try { var m = new MEMSTATUS(); if (GlobalMemoryStatusEx(m)) s.RamGb = Math.Ceiling(m.total / 1073741824.0 - 0.05); } catch { }
             try
             {
                 var dm = new DEVMODE(); dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
@@ -32622,7 +32650,8 @@ namespace MouseSettingsApp
             {
                 int gen = int.Parse(r.Groups[1].Value), cls = int.Parse(r.Groups[2].Value);
                 t = cls >= 8 ? (gen >= 7 ? 3 : 2) : cls >= 7 ? 2 : cls >= 6 ? (gen >= 6 ? 1 : 0) : 0;
-                if (gen == 9 && cls >= 7) t = 3; else if (gen == 9 && cls >= 6) t = 2;   // RX 9070 / 9060
+                int cls9 = int.Parse(r.Groups[3].Value);                              // the 9000 series counts in tens: 9070 -> 7, 9060 -> 6
+                if (gen == 9 && cls == 0) t = cls9 >= 7 ? 3 : cls9 >= 6 ? 2 : 1;
             }
             else if (a.Success) t = int.Parse(a.Groups[1].Value) >= 7 ? 2 : 1;
             else t = s.VramMb >= 12000 ? 3 : s.VramMb >= 8000 ? 2 : s.VramMb >= 4000 ? 1 : 0;
@@ -33288,7 +33317,7 @@ namespace MouseSettingsApp
             row("Resolution", s.Width > 0 ? s.Width + " × " + s.Height + " (your monitor's own)" : "your monitor's own");
             row("Refresh rate", s.Hz > 1 ? s.Hz + " Hz (the highest your monitor does)" : "the highest your monitor does");
             row("V-Sync", "Off");
-            row("Frame cap", s.Hz > 1 ? "Off, or " + (s.Hz - 3) + " FPS if you use G-Sync/FreeSync (stays inside its range)" : "Off, or 3 below your refresh rate with G-Sync/FreeSync");
+            row("Frame cap", s.Hz > 1 ? "Off, or " + Displays.VrrCap(s.Hz) + " FPS if you use G-Sync/FreeSync (stays inside its range)" : "Off, or a little below your refresh rate with G-Sync/FreeSync");
             row("Low latency", latency);
             row("Upscaling", up);
             row("Textures", tex + (s.VramMb > 0 ? "  (" + Math.Round(s.VramMb / 1024.0) + " GB on the card)" : ""));

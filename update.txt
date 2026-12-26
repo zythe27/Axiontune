@@ -1,6 +1,6 @@
-version=2.0.121
-notes=New Optimization switch: Game Bar tips when a game starts (off stops the pop-up over games).
-Axiontune.cs=26f2100fa06a7913b89b6cbfb72879a16705ae6a426a2bc4cf303e900ceeb4a6
+version=2.0.122
+notes=Bug fixes: DNS tab, RX 9000 card rating, mouse search after long uptime, frame cap and memory numbers, and clearer results from Best for games.
+Axiontune.cs=1ff8b66ef99f0919961c3d05191aa5039d89c880fede8d6fe86909e9c7cb9df7
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=4a81b7c3acd77e9aad56cabb8469611225d3602fbe18df322dc3528586bb5148
+Axiontune.cs.gz=207771ea7a0e4e578559d7aec88bf6106f774ea228f94aa58497081bd43cdcc9
