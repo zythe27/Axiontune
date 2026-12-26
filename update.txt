@@ -1,6 +1,6 @@
-version=2.0.130
-notes=Fixes: no more cut-off texts on the Optimization tab, browsers get your own settings back after gaming, right triggers and battery for PlayStation controllers over Bluetooth, and a safer fixed GPU fan.
-Axiontune.cs=7ad2914a2cf87e1461a837c1a7e4436991060e4cfb521c7e5b7ba235aedd6695
+version=2.0.131
+notes=More fixes from checking the whole app twice: Undo best on the Monitor menu stays there when you look at another monitor, your old DNS is remembered for each network adapter, the GPU fan buttons always react, All adapter settings only counts what you changed, and people in Community no longer lose part of their setup when the connection drops.
+Axiontune.cs=0e4b05a94fdb50d78f23acbfca09d82106a9c3e141a06d1d9b9f989ef91dcdb2
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=7ce0f2a5f2568107ed9679f8809f949d9da37090a3d356b9882af86e2be90ef1
+Axiontune.cs.gz=8f01f96b66bc7e3ba922b9d4b7e7939f655ac6253ebb8f560e888c7a918e1c20

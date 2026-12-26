@@ -5901,7 +5901,7 @@ namespace MouseSettingsApp
                 {
                     bool bad;
                     string name = Counter.ReadText("ut-", slot, out bad);
-                    if (string.IsNullOrEmpty(name)) return;
+                    if (string.IsNullOrEmpty(name)) { if (bad && old != null) lock (users) users[i] = old.U; return; }
                     var u = new User { Name = name, Slot = slot };
                     for (int j = 0; j < 12; j++)
                     {
@@ -5912,7 +5912,7 @@ namespace MouseSettingsApp
                         u.Gear.Add(t);
                     }
                     DropMouseKeyboards(u);
-                    lock (users) users[i] = u;
+                    lock (users) users[i] = bad && old != null ? old.U : u;   // cut short: keep the whole list from before
                     if (!bad) lock (seen) seen[slot] = new Seen { U = u, Sig = sig, When = DateTime.UtcNow };
                 }
                 if (progress != null) progress(Snapshot(users));
@@ -12391,7 +12391,7 @@ namespace MouseSettingsApp
         // One text file with every Axiontune setting, to keep or to move to another PC.
         const string BackupHeader = "Axiontune settings backup";
         static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testcopy=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "pendingname=", "setkeys=", "setsent=",
-            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=", "brwdone=", "brwwas-", "dnsold=" };
+            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=", "brwdone=", "brwwas-", "dnsold=", "dnsold-" };
         static readonly string[] NotBackedUp = { "errors.txt", "network_test.txt", "network_test_stop.txt" };
 
         // The only files a backup can put back. A backup can come from someone else, so it gets no say in anything but settings.
@@ -12623,10 +12623,22 @@ namespace MouseSettingsApp
         }
         public static bool HasRgbLooks() { return ReadOptions().Keys.Any(k => k.StartsWith("rgb.")); }
         public static bool DnsAuto { get { return GetFlag("dnsauto"); } set { SetFlag("dnsauto", value); } }
-        public static string DnsOld
+        // The DNS an adapter had before Axiontune's first change ("dnsold" without a name is from before 2.0.131).
+        static string DnsKey(string adapter) { return "dnsold-" + (adapter ?? "").Replace("=", "_"); }
+        public static string DnsOld(string adapter)
         {
-            get { string v; return ReadOptions().TryGetValue("dnsold", out v) ? v.Trim() : ""; }
-            set { lock (optLock) { var d = ReadOptions(); d["dnsold"] = value; Directory.CreateDirectory(DataDir); WriteOptions(d); } }
+            var d = ReadOptions(); string v;
+            return d.TryGetValue(DnsKey(adapter), out v) || d.TryGetValue("dnsold", out v) ? v.Trim() : "";
+        }
+        public static void SetDnsOld(string adapter, string value)
+        {
+            lock (optLock)
+            {
+                var d = ReadOptions();
+                d.Remove("dnsold");
+                if (string.IsNullOrEmpty(value)) d.Remove(DnsKey(adapter)); else d[DnsKey(adapter)] = value;
+                Directory.CreateDirectory(DataDir); WriteOptions(d);
+            }
         }
         public static int StreamTestDay { get { return GetInt("netday"); } set { SetInt("netday", value); } }
         // Axiontune puts the best streaming settings in OBS by itself (off after Undo).
@@ -18795,7 +18807,8 @@ namespace MouseSettingsApp
                 if (error != null)
                 {
                     kbBusy = false;
-                    UpdateKeyboardRateButtons(0);
+                    UpdateKeyboardRateButtons(kbReadHz);
+                    if (kbReadHz <= 0) kbRateNow.Text = "No answer";
                     SetStatus("Could not change the keyboard polling rate: " + error);
                     return;
                 }
@@ -21436,7 +21449,6 @@ namespace MouseSettingsApp
             var kept = osdFresh ? null : CachedOsd(m.Monitor ?? m.Device);
             if (!quiet && kept != null)
             {
-                SetOsdUndo(null);
                 osdList = kept;
                 osdPage = 0;
                 ShowOsdRows();
@@ -21452,7 +21464,6 @@ namespace MouseSettingsApp
             if (osdAsk != null) osdAsk.Visible = false;
             if (!quiet)
             {
-                SetOsdUndo(null);
                 osdList = new List<Ddc.Feature>();
                 osdPage = 0;
                 ShowOsdRows();
@@ -22298,7 +22309,7 @@ namespace MouseSettingsApp
         {
             if (padSlot < 0 && psLive != null) { try { psLive.Rumble(left, right); } catch { } return; }
             if (padSlot < 0 && swLive != null) { var sw = swLive; RunInBackground(() => { try { sw.Rumble(left, right); } catch { } }, delegate { }); return; }
-            if (padSlot < 0) { SetStatus("No controller found. Plug in your controller or turn it on."); return; }
+            if (padSlot < 0) { if (left > 0 || right > 0) SetStatus("No controller found. Plug in your controller or turn it on."); return; }
             var v = new Pad.Vibration { Left = (ushort)(left * 65535 / 100), Right = (ushort)(right * 65535 / 100) };
             try { Pad.SetState(padSlot, ref v); } catch { }
         }
@@ -24062,7 +24073,8 @@ namespace MouseSettingsApp
                             var nud = new NumericUpDown { Bounds = new Rectangle(320, y, 130, 28), Minimum = p.Min, Maximum = p.Max, Increment = Math.Max(1, p.Step), BackColor = card, ForeColor = txt, Font = Ui.Small };
                             nud.Value = Math.Min(p.Max, Math.Max(p.Min, cur));
                             nud.ValueChanged += delegate { update(); };
-                            live.Add(new KeyValuePair<NetProp, Func<string>>(prop, () => ((long)nud.Value).ToString()));
+                            decimal start = nud.Value;   // a value the box can't show isn't a change until the box is moved
+                            live.Add(new KeyValuePair<NetProp, Func<string>>(prop, () => nud.Value == start ? prop.Reg : ((long)nud.Value).ToString()));
                             picks[prop] = reg => { long v; if (long.TryParse(reg, out v) && v >= (long)nud.Minimum && v <= (long)nud.Maximum) nud.Value = v; };
                             input = nud;
                         }
@@ -25471,7 +25483,7 @@ namespace MouseSettingsApp
             var a = dnsAdapter;
             var rs = dnsResults ?? new List<DnsTune.Result>();
             dnsBest = DnsTune.Best(rs);
-            string old = Store.DnsOld;
+            string old = a == null ? "" : Store.DnsOld(a.Alias);
             dnsNow.Text = a == null ? "No connected network adapter found."
                 : "Now: " + (a.Manual ? string.Join(", ", a.Dns.OrderBy(d => d.Contains(":") ? 1 : 0).Take(2)) + " (set by hand)" : "automatic, from your router" + (a.Dns.Length > 0 ? " (" + a.Dns[0] + ")" : ""))
                   + "  ·  " + a.Kind + " (" + a.Alias + ")" + (a.Ipv6 ? "  ·  IPv6 internet" : "");
@@ -25538,8 +25550,8 @@ namespace MouseSettingsApp
             var servers = prov == null ? null : DnsTune.Servers(prov, a);
             string name = prov == null ? "automatic" : prov.Name;
             // remember what was there before Axiontune's first change, for Put back
-            bool firstDns = string.IsNullOrEmpty(Store.DnsOld);
-            try { if (firstDns) Store.DnsOld = a.Manual ? string.Join(",", a.Dns) : "auto"; } catch { }
+            bool firstDns = string.IsNullOrEmpty(Store.DnsOld(a.Alias));
+            try { if (firstDns) Store.SetDnsOld(a.Alias, a.Manual ? string.Join(",", a.Dns) : "auto"); } catch { }
             dnsBusy = true;
             dnsUseBtn.Enabled = dnsTestBtn.Enabled = dnsBackBtn.Enabled = false;
             dnsNote.Text = "Setting " + name + "... Windows may ask for your OK.";
@@ -25547,7 +25559,7 @@ namespace MouseSettingsApp
             RunInBackground(() => { try { err = DnsTune.Set(a, servers); } catch (Exception ex) { err = "Couldn't change the DNS: " + ex.Message; } }, () =>
             {
                 dnsBusy = false;
-                if (firstDns && err != null && err.StartsWith("Cancelled")) try { Store.DnsOld = ""; } catch { }
+                if (firstDns && err != null && err.StartsWith("Cancelled")) try { Store.SetDnsOld(a.Alias, ""); } catch { }
                 SetStatus(err ?? (prov == null ? "Your DNS is automatic again (from your router)." : "Your DNS is now " + name + " (" + string.Join(", ", servers.Where(s => !s.Contains(":")).Take(2)) + ")."));
                 TestDns();
             });
@@ -25556,9 +25568,9 @@ namespace MouseSettingsApp
         void DnsBack()
         {
             if (dnsBusy || dnsAdapter == null) return;
-            string old = Store.DnsOld;
-            if (string.IsNullOrEmpty(old)) return;
             var a = dnsAdapter;
+            string old = Store.DnsOld(a.Alias);
+            if (string.IsNullOrEmpty(old)) return;
             string[] servers = old == "auto" ? null : old.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
             dnsBusy = true;
             dnsUseBtn.Enabled = dnsTestBtn.Enabled = dnsBackBtn.Enabled = false;
@@ -25567,7 +25579,7 @@ namespace MouseSettingsApp
             RunInBackground(() => { try { err = DnsTune.Set(a, servers); } catch (Exception ex) { err = "Couldn't change the DNS: " + ex.Message; } }, () =>
             {
                 dnsBusy = false;
-                if (err == null) { try { Store.DnsOld = ""; } catch { } }
+                if (err == null) { try { Store.SetDnsOld(a.Alias, ""); } catch { } }
                 SetStatus(err ?? (servers == null ? "Your DNS is automatic again (from your router)." : "Your old DNS is back."));
                 TestDns();
             });
@@ -26782,7 +26794,7 @@ namespace MouseSettingsApp
         FlatSlider guSlider;
         Button guSetBtn, guAutoBtn, guAppBtn, guBackBtn, guResetBtn;
         System.Windows.Forms.Timer guTimer, guSafeTimer;
-        bool guBusy;
+        bool guBusy, guReading;   // guReading: only the numbers are being read, so the buttons still work
 
         void BuildGpuPage(Panel p)
         {
@@ -26920,12 +26932,12 @@ namespace MouseSettingsApp
 
         void RefreshGpu()
         {
-            if (guBusy || guVal[0] == null) return;
-            guBusy = true;
+            if (guBusy || guReading || guVal[0] == null) return;
+            guReading = true;
             GpuTune.Info r = null;
             RunInBackground(() => { try { r = GpuTune.Read(); if (double.IsNaN(r.Usage)) { double use = YourPc.GpuUse(); if (use >= 0) r.Usage = use; } } catch { } }, () =>
             {
-                guBusy = false;
+                guReading = false;
                 if (r == null) return;
                 guVal[0].Text = r.Name.Length > 0 ? r.Name : "not found";
                 guVal[1].Text = double.IsNaN(r.Temp) ? "not available" : Math.Round(r.Temp) + " °C";
@@ -27959,7 +27971,7 @@ namespace MouseSettingsApp
             string script = PublishScript;
             if (script == null || publishing) return;
             var t = TesterList();
-            if (t.Length == 0) { ShowPublishBox("Nobody picked yet", "Tick \"Preview\" next to a member in Community > Users first.", false, "Close"); return; }
+            if (t.Length == 0) { ShowPublishBox("Nobody picked yet", "Open a member in Community > Users and turn on \"Preview builds\" first.", false, "Close"); return; }
             string liveNow = Updater.LiveVersion(), srcNow = SourceVersion();
             if (srcNow != null && liveNow != null && !Updater.Newer(srcNow, liveNow))
             {
@@ -31981,9 +31993,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.130";
+        public const string Version = "2.0.131";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Fixes from a full check of the app: long texts on the Optimization tab are no longer cut off, browsers get your own settings back after gaming (not standard ones), PlayStation controllers over Bluetooth show the right triggers and battery, and a fixed GPU fan goes back to Auto if the temperature can't be read.";
+        public const string WhatsNew = "More fixes from checking the whole app twice: Undo best on the Monitor menu stays there when you look at another monitor, your old DNS is remembered for each network adapter, the GPU fan buttons always react, All adapter settings only counts what you changed, and people in Community no longer lose part of their setup when the connection drops.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
