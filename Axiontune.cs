@@ -2741,7 +2741,8 @@ namespace MouseSettingsApp
                      Push = @"Software\Microsoft\Windows\CurrentVersion\PushNotifications", BgApps = @"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications",
                      ExplAdv = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
                      Serialize = @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize",
-                     WinlogonKey = @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
+                     WinlogonKey = @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon",
+                     AutoplayKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers";
         const string HighPlan = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", BalancedPlan = "381b4222-f694-41f0-9685-ff5bb260df2e";
         static string BackupFile { get { return Path.Combine(Store.DataDir, "optimize_backup.txt"); } }
 
@@ -3397,6 +3398,15 @@ namespace MouseSettingsApp
                 Set = on => SetDword(BgApps, "GlobalUserDisabled", on ? 0 : 1),
                 Raw = () => DwordRaw(BgApps, "GlobalUserDisabled"),
                 Restore = r => DwordRestore(BgApps, "GlobalUserDisabled", r)
+            },
+            new Item
+            {
+                Key = "autoplay", Name = "AutoPlay when you plug in a drive", Best = false,
+                Desc = "Plugging in a USB drive or disc can pop up a window over your game. Off stops it.",
+                Get = () => (GetDword(AutoplayKey, "DisableAutoplay") ?? 0) == 0,
+                Set = on => SetDword(AutoplayKey, "DisableAutoplay", on ? 0 : 1),
+                Raw = () => DwordRaw(AutoplayKey, "DisableAutoplay"),
+                Restore = r => DwordRestore(AutoplayKey, "DisableAutoplay", r)
             },
         };
 
@@ -32376,9 +32386,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.140";
+        public const string Version = "2.0.141";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Game settings now aim for the most FPS with a clear picture. Optimize all games keeps shadows and effects low, but sets sharper anti-aliasing and the full resolution scale where it costs almost nothing, and the tips for The Finals, Fortnite, VALORANT, CS2, Call of Duty, Apex, Overwatch 2, Rainbow Six, PUBG, Marvel Rivals, ARC Raiders and Helldivers 2 follow written pro guides. After you press Optimize all games once, new games are set by themselves.";
+        public const string WhatsNew = "New Optimization switch: AutoPlay when you plug in a drive. Windows can open a pop-up when you plug in a USB drive or disc, even over a game. Turn it off and plugging one in stays quiet. Optimize my PC and Best for games set it too, and Undo puts it back.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
