@@ -1,6 +1,6 @@
-version=2.0.138
-notes=Game settings now notices a game you just played. Coming back to Axiontune, or pressing Optimize all games, looks again for each game's settings file, so a game no longer stays on "Play it once". Axiontune also finds a game's settings from the game's own folder (more Unreal games, Xbox and Game Pass builds), and games it can only give tips for now say so.
-Axiontune.cs=fc75f30a5b54dbe0f36b6a82a737bad861491af6b39bd5d26798fe8a1ecf4bcc
+version=2.0.139
+notes=Whole PC now tells you when Windows is waiting for a restart to finish an update, so you can restart before you play.
+Axiontune.cs=1e1ac27782436f966e522be5d5ae77f4e5637e94325f64a279ba3706628145db
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=22a734b3d531552722b9be99a7c453e1db87dbbb19807a0e3239ba96da06b727
+Axiontune.cs.gz=295910a51eb9c0d23d5eaa7704551c4f83904cc550fd05145419081845106486

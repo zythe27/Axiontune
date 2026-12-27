@@ -4010,7 +4010,7 @@ namespace MouseSettingsApp
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemStatus m);
         [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
 
-        public class Health { public int MemLoad; public long MemUsed, MemTotal, DiskFree, DiskTotal, Junk; public int JunkFiles, StartupOn; public string Drive = "C:", DiskKind = ""; public TimeSpan Up; }
+        public class Health { public int MemLoad; public long MemUsed, MemTotal, DiskFree, DiskTotal, Junk; public int JunkFiles, StartupOn; public bool RestartPending; public string Drive = "C:", DiskKind = ""; public TimeSpan Up; }
 
         static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         static string WinDir { get { return Environment.GetFolderPath(Environment.SpecialFolder.Windows); } }
@@ -4166,6 +4166,21 @@ namespace MouseSettingsApp
             s.On = on;
         }
 
+        // Windows leaves one of these two keys while an update or install is waiting for a restart (they vanish at the next
+        // start). Read only, works for anyone; a key that can't be read counts as "not waiting".
+        public static bool RestartPending()
+        {
+            try
+            {
+                using (var lm = Microsoft.Win32.RegistryKey.OpenBaseKey(Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryView.Registry64))
+                    foreach (var sub in new[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",
+                                                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending" })
+                        using (var k = lm.OpenSubKey(sub)) if (k != null) return true;
+            }
+            catch { }
+            return false;
+        }
+
         public static Health Check(List<Startup> apps)
         {
             var h = new Health();
@@ -4183,6 +4198,7 @@ namespace MouseSettingsApp
             }
             catch { }
             try { h.Up = TimeSpan.FromMilliseconds(GetTickCount64()); } catch { }
+            h.RestartPending = RestartPending();
             int files; h.Junk = MeasureJunk(out files); h.JunkFiles = files;
             h.StartupOn = apps == null ? 0 : apps.Count(a => a.On);
             return h;
@@ -24718,10 +24734,10 @@ namespace MouseSettingsApp
                        + (low ? " - almost full, games can stutter" : hdd ? " - an SSD loads games faster" : ""), !low && !hdd);
                 row(2, h.Junk >= (1L << 20) ? "Junk files: " + PcTune.Size(h.Junk) + " you can clean (" + h.JunkFiles.ToString("N0") + " files)" : "Junk files: none", h.Junk < (1L << 20));
                 bool longUp = h.Up.TotalDays >= 7;
-                row(3, "On for: " + (h.Up.TotalDays >= 1 ? (int)h.Up.TotalDays + " day" + ((int)h.Up.TotalDays == 1 ? "" : "s") + ", " : "") + h.Up.Hours + " hour" + (h.Up.Hours == 1 ? "" : "s") + (longUp ? " - a restart clears out what has built up" : ""), !longUp);
+                row(3, "On for: " + (h.Up.TotalDays >= 1 ? (int)h.Up.TotalDays + " day" + ((int)h.Up.TotalDays == 1 ? "" : "s") + ", " : "") + h.Up.Hours + " hour" + (h.Up.Hours == 1 ? "" : "s") + (h.RestartPending ? " - Windows is waiting for a restart to finish updating" : longUp ? " - a restart clears out what has built up" : ""), !longUp && !h.RestartPending);
                 row(4, "Windows settings for games: " + (have - todo.Count) + " of " + have + " set" + (todo.Count > 0 ? " (Optimize my PC sets the rest)" : ""), todo.Count == 0);
                 row(5, "Startup apps: " + h.StartupOn + " start with Windows" + (h.StartupOn > 8 ? " - turn off the ones you don't need below" : ""), h.StartupOn <= 8);
-                bool all = h.MemLoad < 85 && !low && h.Junk < (1L << 20) && !longUp && todo.Count == 0;
+                bool all = h.MemLoad < 85 && !low && h.Junk < (1L << 20) && !longUp && !h.RestartPending && todo.Count == 0;
                 pcInfo.Text = all ? "Your PC is in good shape ✓" : "A check-up of your whole PC. Optimize my PC cleans junk files and sets Windows up for games.";
                 FillStartup(apps);
             });
@@ -32335,9 +32351,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.138";
+        public const string Version = "2.0.139";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Every question Axiontune asks before a change now fits on its line at every app size, instead of being cut off. Many also say what will happen, such as your keyboard restarting for a moment or a monitor reset putting every setting back to factory.";
+        public const string WhatsNew = "Whole PC now tells you when Windows is waiting for a restart to finish an update, so you can restart before you play.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
