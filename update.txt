@@ -1,6 +1,6 @@
-version=2.0.137
-notes=Every question Axiontune asks before a change now fits on its line at every app size, instead of being cut off. Many also say what will happen, such as your keyboard restarting for a moment or a monitor reset putting every setting back to factory.
-Axiontune.cs=4c603d3108bd573133ec9b567a0978baa16b0296249a72e29d785a7d85282bcc
+version=2.0.138
+notes=Game settings now notices a game you just played. Coming back to Axiontune, or pressing Optimize all games, looks again for each game's settings file, so a game no longer stays on "Play it once". Axiontune also finds a game's settings from the game's own folder (more Unreal games, Xbox and Game Pass builds), and games it can only give tips for now say so.
+Axiontune.cs=fc75f30a5b54dbe0f36b6a82a737bad861491af6b39bd5d26798fe8a1ecf4bcc
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=d253fc61b10aa2984e59817622689693e2c1eacc473dbcedf2c62c67a86fe1b2
+Axiontune.cs.gz=22a734b3d531552722b9be99a7c453e1db87dbbb19807a0e3239ba96da06b727

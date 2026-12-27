@@ -32335,7 +32335,7 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.137";
+        public const string Version = "2.0.138";
         // Shown once after Axiontune updates to this version.
         public const string WhatsNew = "Every question Axiontune asks before a change now fits on its line at every app size, instead of being cut off. Many also say what will happen, such as your keyboard restarting for a moment or a monitor reset putting every setting back to factory.";
 #if STORE
@@ -33695,6 +33695,7 @@ namespace MouseSettingsApp
                     // fully installed (flag 4) and its program really in the library's common folder: not just owned or half downloaded
                     if (string.IsNullOrEmpty(name) || NotGame.IsMatch(name) || string.IsNullOrEmpty(dirName) || (flags & 4) == 0) continue;
                     if (!ExeIn(Path.Combine(lib, "steamapps", "common", dirName))) continue;
+                    NoteDir(name, Path.Combine(lib, "steamapps", "common", dirName));
                     yield return name;
                 }
             }
@@ -33710,7 +33711,7 @@ namespace MouseSettingsApp
                 using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\GOG.com\Games"))
                     if (k != null)
                         foreach (var id in k.GetSubKeyNames())
-                            using (var gk = k.OpenSubKey(id)) { var n = gk == null ? null : gk.GetValue("gameName") as string; if (!string.IsNullOrEmpty(n) && ExeIn(gk.GetValue("path") as string)) list.Add(n); }
+                            using (var gk = k.OpenSubKey(id)) { var n = gk == null ? null : gk.GetValue("gameName") as string; if (!string.IsNullOrEmpty(n) && ExeIn(gk.GetValue("path") as string)) { list.Add(n); NoteDir(n, gk.GetValue("path") as string); } }
             }
             catch { }
             try
@@ -33720,7 +33721,7 @@ namespace MouseSettingsApp
                     if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
                     string xg = Path.Combine(d.RootDirectory.FullName, "XboxGames");
                     if (Directory.Exists(xg))
-                        foreach (var dir in Directory.GetDirectories(xg)) { string n = Path.GetFileName(dir); if (!Regex.IsMatch(n, "^GameSave|^Content$", RegexOptions.IgnoreCase) && ExeIn(dir)) list.Add(n); }
+                        foreach (var dir in Directory.GetDirectories(xg)) { string n = Path.GetFileName(dir); if (!Regex.IsMatch(n, "^GameSave|^Content$", RegexOptions.IgnoreCase) && ExeIn(dir)) { list.Add(n); NoteDir(n, dir); } }
                 }
             }
             catch { }
@@ -33741,6 +33742,7 @@ namespace MouseSettingsApp
                                         if (string.IsNullOrEmpty(n) || string.IsNullOrEmpty(pb) || !pub.IsMatch(pb) || notApp.IsMatch(n) || NotGame.IsMatch(n)) continue;
                                         if (!IsReal(ak.GetValue("InstallLocation") as string) && !IsReal(((ak.GetValue("DisplayIcon") as string) ?? "").Split(',')[0])) continue;   // removed games leave their entry behind
                                         list.Add(n.Trim());
+                                        NoteDir(n.Trim(), ak.GetValue("InstallLocation") as string);
                                     }
                     }
                     catch { }
@@ -33847,7 +33849,7 @@ namespace MouseSettingsApp
                             if (skip.IsMatch(n)) continue;
                             bool hasExe = false;
                             try { hasExe = Directory.EnumerateFiles(dir, "*.exe", SearchOption.TopDirectoryOnly).Any() || Directory.EnumerateDirectories(dir).Any(sd => Directory.EnumerateFiles(sd, "*.exe").Any()); } catch { }
-                            if (hasExe) list.Add(n);
+                            if (hasExe) { list.Add(n); NoteDir(n, dir); }
                         }
                     }
                 }
@@ -33858,6 +33860,7 @@ namespace MouseSettingsApp
 
         // Windows' own list of the games it has seen run (Game Bar / Game Mode): any game from any launcher or none at all.
         // Only entries whose program is still on disk (it keeps entries for games that were removed).
+        static readonly Dictionary<string, string> RunNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // program -> its game's name (looked up once)
         static IEnumerable<string> WindowsGameList()
         {
             var list = new List<string>();
@@ -33868,7 +33871,9 @@ namespace MouseSettingsApp
                         {
                             string exe = gk == null ? null : gk.GetValue("MatchedExeFullPath") as string;
                             if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) continue;
-                            string n = KnownNameOf(exe) ?? SteamNameOf(exe) ?? NameFromExe(exe);
+                            string n;
+                            lock (RunNames)
+                                if (!RunNames.TryGetValue(exe, out n)) { n = KnownNameOf(exe) ?? SteamNameOf(exe) ?? NameFromExe(exe); RunNames[exe] = n; NoteExe(n, exe); }
                             if (!string.IsNullOrEmpty(n)) list.Add(n);
                         }
             return list;
@@ -33924,7 +33929,7 @@ namespace MouseSettingsApp
                     var l = Regex.Match(txt, "\"InstallLocation\"\\s*:\\s*\"([^\"]+)\""); if (l.Success) loc = l.Groups[1].Value.Replace(@"\\", @"\");
                 }
                 catch { }
-                if (!string.IsNullOrEmpty(name) && !NotGame.IsMatch(name) && ExeIn(loc)) yield return name;
+                if (!string.IsNullOrEmpty(name) && !NotGame.IsMatch(name) && ExeIn(loc)) { NoteDir(name, loc); yield return name; }
             }
         }
 
@@ -33938,21 +33943,140 @@ namespace MouseSettingsApp
             if (!Directory.Exists(local)) return found;
             foreach (var game in SafeDirs(local))
             {
-                string cfg = Path.Combine(game, @"Saved\Config");
-                if (!Directory.Exists(cfg)) continue;
-                string best = null;
-                // Saved\Config\<Windows|WindowsNoEditor|WindowsClient>\, or one level deeper (VALORANT keeps one per account)
-                foreach (var d in SafeDirs(cfg).Concat(SafeDirs(cfg).SelectMany(SafeDirs)))
-                {
-                    if (!Regex.IsMatch(Path.GetFileName(d), "^Windows", RegexOptions.IgnoreCase)) continue;
-                    string f = Path.Combine(d, "GameUserSettings.ini");
-                    if (File.Exists(f) && (best == null || File.GetLastWriteTimeUtc(f) > File.GetLastWriteTimeUtc(best))) best = f;
-                }
+                string best = UnrealIni(game);
                 if (best != null) found[Pretty(Path.GetFileName(game))] = best;
             }
             try { OtherConfigs(found); } catch { }
             return found;
         }
+
+        // The settings file of the Unreal game that saves in this folder: Saved\Config\<Windows|WindowsNoEditor|WindowsClient|WinGDK>\,
+        // or one level deeper (VALORANT keeps one per account); the newest if there are several. null until the game has made it.
+        static string UnrealIni(string saveFolder)
+        {
+            string cfg = Path.Combine(Path.Combine(saveFolder, "Saved"), "Config");
+            if (!Directory.Exists(cfg)) return null;
+            string best = null;
+            foreach (var d in SafeDirs(cfg).Concat(SafeDirs(cfg).SelectMany(SafeDirs)))
+            {
+                if (!Regex.IsMatch(Path.GetFileName(d), "^(Windows|WinGDK)", RegexOptions.IgnoreCase)) continue;
+                string f = Path.Combine(d, "GameUserSettings.ini");
+                if (File.Exists(f) && (best == null || File.GetLastWriteTimeUtc(f) > File.GetLastWriteTimeUtc(best))) best = f;
+            }
+            return best;
+        }
+
+        // Where each game is installed and which Unreal projects it holds (both by the game's name boiled down with GameKey), noted
+        // while the games are listed. A game's save folder is named after its project, which often has little to do with the game's name.
+        static readonly Dictionary<string, List<string>> GameDirs = new Dictionary<string, List<string>>(), GameProjects = new Dictionary<string, List<string>>();
+        static readonly Dictionary<string, List<string>> ProjDirCache = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        static readonly HashSet<string> Expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // games whose settings file Axiontune knows (even before it exists)
+
+        static void Note(Dictionary<string, List<string>> map, string name, string value)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(value)) return;
+                string k = GameKey(name);
+                if (k.Length == 0) return;
+                lock (map)
+                {
+                    List<string> l;
+                    if (!map.TryGetValue(k, out l)) map[k] = l = new List<string>();
+                    if (!l.Contains(value, StringComparer.OrdinalIgnoreCase)) l.Add(value);
+                }
+            }
+            catch { }
+        }
+        static void NoteDir(string name, string dir)
+        {
+            try { dir = Environment.ExpandEnvironmentVariables((dir ?? "").Trim().Trim('"')); if (Directory.Exists(dir)) Note(GameDirs, name, dir); } catch { }
+        }
+        // A program inside <Project>\Binaries\Win64 is an Unreal game: the folder that holds Binaries is the project.
+        static void NoteExe(string name, string exe)
+        {
+            var m = Regex.Match(exe ?? "", @"[\\/]([^\\/]+)[\\/]Binaries[\\/](?:Win64|WinGDK|Win32)[\\/][^\\/]+$", RegexOptions.IgnoreCase);
+            if (m.Success && !m.Groups[1].Value.Equals("Engine", StringComparison.OrdinalIgnoreCase)) Note(GameProjects, name, m.Groups[1].Value);
+        }
+        static List<string> Lookup(Dictionary<string, List<string>> map, string k)
+        {
+            lock (map)
+            {
+                List<string> l;
+                if (map.TryGetValue(k, out l)) return new List<string>(l);
+                var res = new List<string>();
+                foreach (var kv in map)
+                    if (kv.Key.Length >= 6 && k.Length >= 6 && (k.Contains(kv.Key) || kv.Key.Contains(k))) res.AddRange(kv.Value);
+                return res;
+            }
+        }
+        // The Unreal projects inside a game's folder: <folder>\<Project>\Binaries, one or two folders down (Xbox games keep them under Content).
+        static List<string> UnrealProjects(string dir)
+        {
+            lock (ProjDirCache) { List<string> c; if (ProjDirCache.TryGetValue(dir, out c)) return c; }
+            var res = new List<string>();
+            foreach (var d1 in SafeDirs(dir))
+            {
+                if (Directory.Exists(Path.Combine(d1, "Binaries"))) res.Add(Path.GetFileName(d1));
+                else foreach (var d2 in SafeDirs(d1)) if (Directory.Exists(Path.Combine(d2, "Binaries"))) res.Add(Path.GetFileName(d2));
+            }
+            res.RemoveAll(x => x.Equals("Engine", StringComparison.OrdinalIgnoreCase));
+            lock (ProjDirCache) ProjDirCache[dir] = res;
+            return res;
+        }
+        static List<string> ProjectsOf(string name)
+        {
+            var res = new List<string>();
+            string k = GameKey(name);
+            if (k.Length == 0) return res;
+            res.AddRange(Lookup(GameProjects, k));
+            foreach (var d in Lookup(GameDirs, k)) res.AddRange(UnrealProjects(d));
+            return res.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        static bool ExpectedHas(string name)
+        {
+            string k = GameKey(name);
+            lock (Expected) return k.Length > 0 && Expected.Any(e => { string ek = GameKey(e); return ek == k || (ek.Length >= 6 && k.Length >= 6 && (k.Contains(ek) || ek.Contains(k))); });
+        }
+
+        // Which settings file goes with which installed game. By name first ("FortniteGame" is Fortnite); then from the game's own folder,
+        // whose Unreal project names its save folder even when the two names have little in common. waiting: games Axiontune can set
+        // once they have been played (they have no settings file yet); the rest only get tips.
+        public static Dictionary<string, string> MatchConfigs(List<string> games, Dictionary<string, string> found, out HashSet<string> waiting)
+        {
+            var configs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Func<string, string> norm = GameKey;
+            // the closest name last, so it wins when two files fit one game ("Skyrim" and "Skyrim Special Edition")
+            foreach (var kv in found.OrderBy(x => games.Any(gm => norm(gm) == norm(x.Key)) ? 1 : 0).ThenBy(x => norm(x.Key).Length))
+            {
+                string k = norm(kv.Key);
+                string match = k.Length < 3 ? null : games.FirstOrDefault(gm => norm(gm) == k) ?? games.FirstOrDefault(gm => { string n = norm(gm); return n == k || (n.Length >= 4 && (n.Contains(k) || k.Contains(n))); });
+                if (match == null) continue;   // a settings file alone is not an installed game (uninstalled games leave them behind)
+                configs[match] = kv.Value;
+            }
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            waiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var gm in games)
+            {
+                try
+                {
+                    var projects = ProjectsOf(gm);
+                    string best = null;
+                    foreach (var proj in projects)
+                    {
+                        string f = UnrealIni(Path.Combine(local, proj));
+                        if (f != null && (best == null || File.GetLastWriteTimeUtc(f) > File.GetLastWriteTimeUtc(best))) best = f;
+                    }
+                    if (best != null) configs[gm] = best;
+                    else if (!configs.ContainsKey(gm) && !MenuOnly.IsMatch(gm) && (projects.Count > 0 || ExpectedHas(gm))) waiting.Add(gm);
+                }
+                catch { }
+            }
+            return configs;
+        }
+
+        // Windows' list of games that have been run: noted again each time, so a game played since the page opened is known too.
+        public static void NotePlayed() { try { WindowsGameList(); } catch { } }
 
         // Games on other engines whose settings file Axiontune knows how to change (each kept in its own format).
         static void OtherConfigs(Dictionary<string, string> found)
@@ -33961,7 +34085,7 @@ namespace MouseSettingsApp
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string roam = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            Action<string, string> add = (game, f) => { if (!string.IsNullOrEmpty(f) && File.Exists(f) && !found.ContainsKey(game)) found[game] = f; };
+            Action<string, string> add = (game, f) => { lock (Expected) Expected.Add(game); if (!string.IsNullOrEmpty(f) && File.Exists(f) && !found.ContainsKey(game)) found[game] = f; };
             Func<IEnumerable<string>, string> newest = fs => fs.Where(File.Exists).OrderByDescending(f => File.GetLastWriteTimeUtc(f)).FirstOrDefault();
             Func<string, string, IEnumerable<string>> files = (d, pat) => { try { return Directory.Exists(d) ? Directory.GetFiles(d, pat) : new string[0]; } catch { return new string[0]; } };
 
@@ -34055,8 +34179,13 @@ namespace MouseSettingsApp
 
         // Backs the file up once (the first time Axiontune changes it), then sets each value where the game has it.
         // Settings the game doesn't have are left out, so nothing new is added to a game's file. Returns how many changed.
-        public static int ApplyUnreal(string path, Setup s)
+        public static int ApplyUnreal(string path, Setup s) { int present; return ApplyUnreal(path, s, out present); }
+
+        // present: how many of the settings Axiontune sets are in the file at all (a game's first file can be nearly empty).
+        public static int ApplyUnreal(string path, Setup s, out int present)
         {
+            present = 0;
+            int found = 0;
             int kind;
             var rules = RulesFor(path, s, out kind);
             string backup = path + ".axiontune-backup";
@@ -34101,12 +34230,14 @@ namespace MouseSettingsApp
                 foreach (var pat in pats)
                     text = Regex.Replace(text, pat, m =>
                     {
+                        found++;
                         string old = m.Groups[2].Value.Trim(), val = PickValue(want, old, m.Groups[3].Value);
                         if (val == null || string.Equals(old, val, StringComparison.OrdinalIgnoreCase)) return m.Value;
                         changed++;
                         return m.Groups[1].Value + val + m.Groups[3].Value;
                     }, RegexOptions.Multiline | RegexOptions.IgnoreCase);
             }
+            present = found + changed;
             if (changed > 0)
             {
                 string tmp = path + ".tmp";
@@ -34352,6 +34483,9 @@ namespace MouseSettingsApp
         readonly bool embedded;
         GameList list;
         TierBadge badge;
+        HashSet<string> waiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // games Axiontune can set once they have been played
+        bool rescanning;
+        Action afterRescan;
         string Game { get { return pick.SelectedIndex <= 0 ? null : (string)pick.SelectedItem; } }
 
 
@@ -34378,7 +34512,7 @@ namespace MouseSettingsApp
                 // Your games: a tile for each, with what Axiontune can do for it
                 var gc = new CardPanel { Bounds = new Rectangle(0, 190, 662, 372), Title = "Your games" };
                 list = new GameList { Bounds = new Rectangle(12, 38, 638, 214) };
-                list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : 0) : GameAdvisor.HasBackup(path) ? 2 : 1; };
+                list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : waiting.Contains(g) ? 0 : 4) : GameAdvisor.HasBackup(path) ? 2 : 1; };
                 list.Picked += i => { if (i + 1 < pick.Items.Count) pick.SelectedIndex = i + 1; };
                 pick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false };   // keeps the picked game; not shown
                 text = new TextBox { Location = new Point(12, 260), Size = new Size(638, 114), Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = Ui.Small, BackColor = Ui.Page, ForeColor = Ui.Text };
@@ -34444,9 +34578,54 @@ namespace MouseSettingsApp
         Button findBtn;
         public void Begin()
         {
-            if (started) return;
+            if (started) { Rescan(null); return; }   // back on this page: a game may have been played since
             started = true;
+            // coming back to Axiontune from a game: look for its settings file again
+            try { var top = Parent != null ? Parent.FindForm() : null; if (top != null) top.Activated += delegate { if (Visible && IsHandleCreated) Rescan(null); }; } catch { }
             Reload(false);
+        }
+
+        // Looks again at the games' settings files (not for new games). A game played since the page was opened has its file now:
+        // its tile turns to "Axiontune sets this" and Optimize all includes it. then runs afterwards, also when nothing could be checked.
+        void Rescan(Action then)
+        {
+            if (then != null) afterRescan = then;
+            if (rescanning) return;
+            if (!started || scanning || IsDisposed || list == null || list.Names.Count == 0) { RunAfterRescan(); return; }
+            rescanning = true;
+            var names = new List<string>(list.Names);
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                GameAdvisor.Setup now = null; Dictionary<string, string> found, cfg = null; HashSet<string> wait = null;
+                try { now = GameAdvisor.ReadSetup(); } catch { }
+                try { GameAdvisor.NotePlayed(); } catch { }
+                try { found = GameAdvisor.UnrealConfigs(); cfg = GameAdvisor.MatchConfigs(names, found, out wait); } catch { }
+                try { BeginInvoke((Action)(() => { rescanning = false; if (!IsDisposed && !scanning) { try { Adopt(now, cfg, wait); } catch { } } RunAfterRescan(); })); }
+                catch { rescanning = false; }
+            });
+        }
+        void RunAfterRescan() { var a = afterRescan; afterRescan = null; if (a != null && !IsDisposed) a(); }
+
+        void Adopt(GameAdvisor.Setup now, Dictionary<string, string> cfg, HashSet<string> wait)
+        {
+            if (now != null && !(now.Gpu.StartsWith("Unknown") && s != null && !s.Gpu.StartsWith("Unknown"))) s = now;   // a failed read of the card keeps what was known
+            if (cfg == null) return;
+            var gained = cfg.Keys.Where(k => !configs.ContainsKey(k)).OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+            configs = cfg;
+            waiting = wait ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (embedded && s != null && list != null) setup.Text = SetupLine(list.Names.Count);
+            if (gained.Count > 0) note.Text = "Found settings for " + Few(gained) + ": Axiontune can set " + (gained.Count == 1 ? "it" : "them") + " now.";
+            ShowButtons();
+        }
+
+        // "A", "A and B", "A, B and 3 more": two names at most, so a note stays on its line.
+        static string Few(List<string> l) { return l.Count <= 2 ? string.Join(" and ", l.ToArray()) : l[0] + ", " + l[1] + " and " + (l.Count - 2) + " more"; }
+
+        string SetupLine(int gameCount)
+        {
+            return s.Gpu + (s.VramMb > 0 ? " (" + Math.Round(s.VramMb / 1024.0) + " GB)" : "") + "  ·  " + s.Cpu + " (" + s.Cores + " threads)" +
+                   "\r\n" + (s.RamGb > 0 ? s.RamGb + " GB memory  ·  " : "") + (s.Width > 0 ? s.Width + "×" + s.Height + (s.Hz > 1 ? " at " + s.Hz + " Hz" : "") : "") +
+                   "\r\n" + gameCount + " game" + (gameCount == 1 ? "" : "s") + " found  ·  " + configs.Count + " Axiontune sets by itself. Click any game to see its settings.";
         }
 
         // deep: "Find missing games" (also looks in every launcher's records and game folders), then says what is new.
@@ -34456,7 +34635,8 @@ namespace MouseSettingsApp
             scanning = true;
             {
                 List<string> games = null;
-                Dictionary<string, string> found = null;
+                Dictionary<string, string> found = null, cfg = null;
+                HashSet<string> wait = null;
                 var before = list != null ? new HashSet<string>(list.Names, StringComparer.OrdinalIgnoreCase) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 bool refresh = deep;
                 ThreadPool.QueueUserWorkItem(_ =>
@@ -34465,21 +34645,14 @@ namespace MouseSettingsApp
                     try { games = GameAdvisor.InstalledGames(deep); } catch { games = new List<string>(); }
                     try { found = GameAdvisor.UnrealConfigs(); } catch { found = new Dictionary<string, string>(); }
                     // an Unreal settings folder ("FortniteGame") goes with the installed game it belongs to, else it's listed on its own
-                    Func<string, string> norm = GameAdvisor.GameKey;
-                    // the closest name last, so it wins when two files fit one game ("Skyrim" and "Skyrim Special Edition")
-                    foreach (var kv in found.OrderBy(x => games.Any(gm => norm(gm) == norm(x.Key)) ? 1 : 0).ThenBy(x => norm(x.Key).Length))
-                    {
-                        string k = norm(kv.Key);
-                        string match = k.Length < 3 ? null : games.FirstOrDefault(gm => norm(gm) == k) ?? games.FirstOrDefault(gm => { string n = norm(gm); return n == k || (n.Length >= 4 && (n.Contains(k) || k.Contains(n))); });
-                        if (match == null) continue;   // a settings file alone is not an installed game (uninstalled games leave them behind)
-                        configs[match] = kv.Value;
-                    }
+                    try { cfg = GameAdvisor.MatchConfigs(games, found, out wait); } catch { }
                     games.Sort(StringComparer.OrdinalIgnoreCase);
                     try
                     {
                         BeginInvoke((Action)(() =>
                         {
                             scanning = false;
+                            if (cfg != null) { configs = cfg; waiting = wait ?? waiting; }
                             Fill(games);
                             if (findBtn != null) { findBtn.Enabled = true; findBtn.Text = "Find missing games"; }
                             if (refresh)
@@ -34507,9 +34680,7 @@ namespace MouseSettingsApp
             {
                 // games Axiontune can set go first
                 games = games.OrderBy(gm => configs.ContainsKey(gm) ? 0 : 1).ThenBy(gm => gm, StringComparer.OrdinalIgnoreCase).ToList();
-                setup.Text = s.Gpu + (s.VramMb > 0 ? " (" + Math.Round(s.VramMb / 1024.0) + " GB)" : "") + "  ·  " + s.Cpu + " (" + s.Cores + " threads)" +
-                             "\r\n" + (s.RamGb > 0 ? s.RamGb + " GB memory  ·  " : "") + (s.Width > 0 ? s.Width + "×" + s.Height + (s.Hz > 1 ? " at " + s.Hz + " Hz" : "") : "") +
-                             "\r\n" + games.Count + " game" + (games.Count == 1 ? "" : "s") + " found  ·  " + configs.Count + " Axiontune sets by itself. Click any game to see its settings.";
+                setup.Text = SetupLine(games.Count);
                 badge.Text = s.TierName + " PC";
                 badge.Color = new[] { Color.FromArgb(234, 179, 8), Ui.Accent, Color.FromArgb(34, 197, 94), Color.FromArgb(168, 85, 247) }[Math.Max(0, Math.Min(3, s.Tier))];
                 badge.Invalidate();
@@ -34530,7 +34701,7 @@ namespace MouseSettingsApp
         {
             if (embedded)
             {
-                bool any = s != null && configs.Count > 0;
+                bool any = s != null && (configs.Count > 0 || waiting.Count > 0);
                 apply.Enabled = any;
                 undo.Enabled = configs.Values.Any(GameAdvisor.HasBackup);
                 if (string.IsNullOrEmpty(note.Text) || !any)
@@ -34562,9 +34733,25 @@ namespace MouseSettingsApp
         // Sets every game Axiontune can set, after one question. Each file gets its own backup.
         void ApplyAll()
         {
+            if (s == null || scanning) return;
+            // a game played since this page was opened has its settings file now: look again before setting anything
+            apply.Enabled = false;
+            note.Text = "Checking your games' settings files...";
+            Rescan(ApplyAllNow);
+        }
+
+        void ApplyAllNow()
+        {
             if (s == null) return;
-            var can = (list != null ? list.Names : configs.Keys.ToList()).Where(g => configs.ContainsKey(g)).ToList();
-            if (can.Count == 0) { note.Text = "None of your games can be set by Axiontune: click one for the settings to pick in its menu."; return; }
+            apply.Enabled = configs.Count > 0 || waiting.Count > 0;
+            var all = list != null ? list.Names : configs.Keys.ToList();
+            var can = all.Where(g => configs.ContainsKey(g)).ToList();
+            var wait = all.Where(g => waiting.Contains(g)).ToList();
+            if (can.Count == 0)
+            {
+                note.Text = wait.Count > 0 ? "Play " + Few(wait) + " once, then press Optimize all games again." : "None of your games can be set by Axiontune: click one for the settings to pick in its menu.";
+                return;
+            }
             string open = GameNet.OpenGame();
             if (open != null) { note.Text = "Close " + open + " first: a game saves its own settings over these when it quits."; return; }
             string names = string.Join(", ", can.Take(6).ToArray()) + (can.Count > 6 ? " and " + (can.Count - 6) + " more" : "");
@@ -34572,12 +34759,26 @@ namespace MouseSettingsApp
             int done = 0, changed = 0, same = 0;
             var said = new List<string>();
             var failed = new List<string>();
+            var empty = new List<string>();
             foreach (var g in can)
             {
-                try { int c = GameAdvisor.ApplyUnreal(configs[g], s); changed += c; if (c > 0) { done++; said.Add(g + " (" + c + ")"); } else same++; }
+                try
+                {
+                    int present, c = GameAdvisor.ApplyUnreal(configs[g], s, out present);
+                    changed += c;
+                    if (c > 0) { done++; said.Add(g); } else if (present > 0) same++; else empty.Add(g);   // empty: none of the settings Axiontune sets are in its file yet
+                }
                 catch { failed.Add(g); }
             }
-            note.Text = (done > 0 ? "Changed settings in " + done + " game" + (done == 1 ? "" : "s") + ": " + string.Join(", ", said.ToArray()) + ". " : "Nothing needed changing. ") + (same > 0 ? same + " already set. " : "") + (failed.Count > 0 ? "Couldn't change " + string.Join(", ", failed.ToArray()) + " (is it open?)." : (done > 0 ? "Start a game to see it." : ""));
+            var parts = new List<string>();
+            if (wait.Count > 0) parts.Add("Play " + Few(wait) + " once, then press again.");
+            if (empty.Count > 0) parts.Add(Few(empty) + (empty.Count == 1 ? " has" : " have") + " no settings in its file yet: change one in the game and quit.");
+            if (failed.Count > 0) parts.Add("Couldn't change " + Few(failed) + " (is it open?).");
+            if (done > 0) parts.Add("Changed " + done + " game" + (done == 1 ? "" : "s") + ": " + Few(said) + ".");
+            if (same > 0) parts.Add(same + " already set.");
+            if (parts.Count == 0) parts.Add("Nothing needed changing.");
+            else if (done > 0 && wait.Count == 0 && empty.Count == 0 && failed.Count == 0) parts.Add("Start a game to see it.");
+            note.Text = string.Join(" ", parts.ToArray());
             ShowButtons();
         }
 
@@ -34607,7 +34808,7 @@ namespace MouseSettingsApp
     class GameList : Control
     {
         public List<string> Names = new List<string>();
-        public Func<string, int> StateOf;   // 0 no settings file yet, 1 Axiontune can set it, 2 set (a backup is kept), 3 the game keeps them locked
+        public Func<string, int> StateOf;   // 0 no settings file yet (play it once), 1 Axiontune can set it, 2 set (a backup is kept), 3 the game keeps them locked, 4 tips only
         public int Selected = -1;
         public event Action<int> Picked;
         int hover = -1, scroll;
@@ -34681,7 +34882,7 @@ namespace MouseSettingsApp
                 Ui.DrawText(g, letter, Ui.Bold, br, Color.White);
                 int tx = br.Right + pad, tw = r.Right - tx - pad;
                 Ui.DrawText(g, name, Ui.Base, new Rectangle(tx, r.Y + (int)(7 * Ui.Zoom), tw, (int)(22 * Ui.Zoom)), Ui.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                string sub = st == 2 ? "\u2713 Set for this PC" : st == 1 ? "Axiontune sets this" : st == 3 ? "Keeps its settings locked: set in game" : "Play it once, then Optimize all";
+                string sub = st == 2 ? "\u2713 Set for this PC" : st == 1 ? "Axiontune sets this" : st == 3 ? "Keeps its settings locked: set in game" : st == 4 ? "Set in the game: tap it for tips" : "Play it once, then Optimize all";
                 Color sc = st == 2 ? good : st == 1 ? Ui.Accent : Ui.Muted;
                 Ui.DrawText(g, sub, Ui.Small, new Rectangle(tx, r.Y + (int)(29 * Ui.Zoom), tw, (int)(18 * Ui.Zoom)), sc, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             }
