@@ -32335,9 +32335,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.136";
+        public const string Version = "2.0.137";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "CEvery question Axiontune asks before a change now fits on its line at every app size, instead of being cut off. Many also say what will happen, such as your keyboard restarting for a moment or a monitor reset putting every setting back to factory.";
+        public const string WhatsNew = "Every question Axiontune asks before a change now fits on its line at every app size, instead of being cut off. Many also say what will happen, such as your keyboard restarting for a moment or a monitor reset putting every setting back to factory.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
