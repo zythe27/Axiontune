@@ -1,6 +1,6 @@
-version=2.0.134
-notes=The Optimization check-up and Your PC now say whether each drive is an SSD or a hard drive, so you can see where games will load slowly. It only reads your drives and changes nothing.
-Axiontune.cs=55e5dc48f11ba80490fafa38edc7b9c3edf27f0e07f875c00ba79f5dbef689a3
+version=2.0.135
+notes=Clean junk files now also clears the old web cache of Discord, Opera and Opera GX, Vivaldi and Firefox, and Windows' leftover update-sharing cache. It keeps your logins, history and settings, and only touches files that are 2 days old or more. The questions that Optimize my PC and Clean junk files ask now fit on one line instead of being cut off.
+Axiontune.cs=58e7ea8dc82bdbeaf2e056355bafa8c255fc0c9b383b05a9f3d782fda822fef6
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=bd19f56932313f1566e78b9df8decc49ae7c19d1b2758cc8bac6d58fef339db4
+Axiontune.cs.gz=cd65d0adf55bd82197cc01d4c18d83a17a22d4617f30f59e8ee983763c5723f8

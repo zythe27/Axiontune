@@ -4015,18 +4015,20 @@ namespace MouseSettingsApp
         static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         static string WinDir { get { return Environment.GetFolderPath(Environment.SpecialFolder.Windows); } }
         static string Common { get { return Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData); } }
+        static string Roam { get { return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData); } }
 
         // Leftovers nothing needs again: temp files, crash reports and caches that programs rebuild by themselves
-        // (browser caches, thumbnails, graphics-driver shader caches). The Windows ones only clean when Axiontune runs as admin.
+        // (browser and Discord caches, graphics-driver shader caches). The Windows ones only clean when Axiontune runs as admin.
         static string[] JunkFolders()
         {
             var list = new List<string> { Path.Combine(Local, "Temp"), Path.Combine(Local, "CrashDumps"), Path.Combine(Local, @"Microsoft\Windows\WER\ReportArchive"),
                            Path.Combine(Local, @"Microsoft\Windows\WER\ReportQueue"), Path.Combine(WinDir, "Temp"),
                            Path.Combine(Common, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(Common, @"Microsoft\Windows\WER\ReportQueue"),
                            Path.Combine(Local, @"Microsoft\Windows\INetCache"), Path.Combine(Local, "D3DSCache"),
-                           Path.Combine(Local, @"NVIDIA\DXCache"), Path.Combine(Local, @"NVIDIA\GLCache"), Path.Combine(Local, @"AMD\DxCache"), Path.Combine(Local, @"AMD\GLCache") };
-            // Chrome / Edge / Brave: only the web cache of each profile (never passwords, history, logins or bookmarks)
-            foreach (var b in new[] { @"Google\Chrome", @"Microsoft\Edge", @"BraveSoftware\Brave-Browser" })
+                           Path.Combine(Local, @"NVIDIA\DXCache"), Path.Combine(Local, @"NVIDIA\GLCache"), Path.Combine(Local, @"AMD\DxCache"), Path.Combine(Local, @"AMD\GLCache"),
+                           Path.Combine(WinDir, @"ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache") };
+            // Chrome / Edge / Brave / Vivaldi: only the web cache of each profile (never passwords, history, logins or bookmarks)
+            foreach (var b in new[] { @"Google\Chrome", @"Microsoft\Edge", @"BraveSoftware\Brave-Browser", "Vivaldi" })
             {
                 try
                 {
@@ -4041,6 +4043,18 @@ namespace MouseSettingsApp
                 }
                 catch { }
             }
+            // Opera / Opera GX keep their cache beside the profile (in Local or Roaming); Discord keeps its web cache in Roaming; Firefox in Local
+            foreach (var root in new[] { Local, Roam })
+                foreach (var b in new[] { @"Opera Software\Opera GX Stable", @"Opera Software\Opera Stable" })
+                    foreach (var c in new[] { "Cache", "Code Cache", "GPUCache" }) list.Add(Path.Combine(root, b, c));
+            foreach (var b in new[] { "discord", "discordptb", "discordcanary" })
+                foreach (var c in new[] { "Cache", "Code Cache", "GPUCache", "DawnCache" }) list.Add(Path.Combine(Roam, b, c));
+            try
+            {
+                string ff = Path.Combine(Local, @"Mozilla\Firefox\Profiles");
+                if (Directory.Exists(ff)) foreach (var prof in Directory.GetDirectories(ff)) list.Add(Path.Combine(prof, "cache2"));
+            }
+            catch { }
             return list.ToArray();
         }
         // Only files that are 2 days old or more, so nothing a program is using right now. Links to other folders are never followed.
@@ -4048,7 +4062,7 @@ namespace MouseSettingsApp
         static void Walk(string root, Action<FileInfo> onFile, List<DirectoryInfo> dirs)
         {
             var stack = new Stack<DirectoryInfo>();
-            try { var r = new DirectoryInfo(root); if (r.Exists) stack.Push(r); } catch { }
+            try { var r = new DirectoryInfo(root); if (r.Exists && (r.Attributes & FileAttributes.ReparsePoint) == 0) stack.Push(r); } catch { }
             while (stack.Count > 0)
             {
                 var d = stack.Pop();
@@ -24595,7 +24609,15 @@ namespace MouseSettingsApp
                 string what = (junk >= (1L << 20) ? "delete " + PcTune.Size(junk) + " of junk files (they can't be brought back)" : "") +
                               (junk >= (1L << 20) && n > 0 ? " and " : "") + (n > 0 ? "set " + n + " Windows setting" + (n == 1 ? "" : "s") + " for games (Undo on Optimization puts them back)" : "")
                               + (StoreBuild.On && n > 0 ? ": " + string.Join(", ", todo.Select(it => it.Name)) : "");
-                ShowConfirmBox("Optimize your PC? This will " + what + ".", null, "Optimize", () =>
+                string ask = "Optimize your PC? This will " + what + ".";   // the Store version's message box shows all of it
+#if !STORE
+                string sz = PcTune.Size(junk), sets = n + " Windows setting" + (n == 1 ? "" : "s");
+                bool hasJunk = junk >= (1L << 20);
+                ask = hasJunk && n > 0 ? FitStatus(ConfirmHint, "Delete " + sz + " of junk (can't be undone) and set " + sets + "?", "Delete " + sz + " of junk and set " + sets + "?", "Delete " + sz + " of junk, set " + n + " settings?")
+                    : hasJunk ? FitStatus(ConfirmHint, "Delete " + sz + " of junk files? They can't be brought back.", "Delete " + sz + " of junk files?")
+                    : FitStatus(ConfirmHint, "Set " + sets + " for games? Undo on Optimization puts them back.", "Set " + sets + " for games? You can undo them.", "Set " + sets + " for games?");
+#endif
+                ShowConfirmBox(ask, null, "Optimize", () =>
                 {
                     long freed = 0; int files = 0, bad = 0;
                     string restore = null;
@@ -24606,7 +24628,7 @@ namespace MouseSettingsApp
                         if (junk >= (1L << 20)) freed = PcTune.CleanJunk(out files);
                         bad = WinOpt.BestAll(todo);   // the Store version says so when the Windows prompt is cancelled
                     },
-                        () => SetStatus((restore ?? "") + "Optimized: " + (freed > 0 ? PcTune.Size(freed) + " of junk cleaned" : "no junk to clean") + (todo.Count > bad ? ", " + (todo.Count - bad) + " Windows setting" + (todo.Count - bad == 1 ? "" : "s") + " set for games" : "") + (bad > 0 ? ", " + bad + " refused by Windows" : "") + ". Turn off startup apps you don't need below."));
+                        () => SetStatus(OptimizedStatus(restore, freed, todo.Count - bad, bad)));
                 });
             };
             pcCleanBtn = Ui.MakeButton("Clean junk files", new Rectangle(188, by, 160, 44), false);
@@ -24614,7 +24636,7 @@ namespace MouseSettingsApp
             {
                 if (pcHealth == null) return;
                 if (pcHealth.Junk < (1L << 20)) { SetStatus("No junk files to clean ✓"); return; }
-                ShowConfirmBox("Delete " + PcTune.Size(pcHealth.Junk) + " of junk files (old temp files, crash reports, caches)? They can't be brought back.", null, "Delete", () =>
+                ShowConfirmBox("Delete " + PcTune.Size(pcHealth.Junk) + " of junk files? They can't be brought back.", null, "Delete", () =>
                 {
                     long freed = 0; int files = 0;
                     RunPc(() => { freed = PcTune.CleanJunk(out files); }, () => SetStatus("Cleaned " + PcTune.Size(freed) + " (" + files.ToString("N0") + " files). Files in use were left alone."));
@@ -31842,8 +31864,30 @@ namespace MouseSettingsApp
             if (MessageBox.Show(this, ask, "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK && onYes != null) onYes();
 #else
             ShowConfirmBar(onYes);
-            SetStatus(title + "  Click Confirm (bottom right) to go ahead.");
+            SetStatus(title + ConfirmHint);
 #endif
+        }
+
+        const string ConfirmHint = "  Click Confirm (bottom right) to go ahead.";
+
+        // The status line is one line wide and cuts off what doesn't fit. Of the texts given (most to least wordy) this returns
+        // the first one that fits whole (with `tail` after it), at whatever size the app is, so nothing is cut off.
+        string FitStatus(string tail, params string[] choices)
+        {
+            foreach (var c in choices)
+                if (TextRenderer.MeasureText(c + tail, status.Font, new Size(int.MaxValue, status.Height), TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width <= status.Width - 6) return c;
+            return choices[choices.Length - 1];
+        }
+
+        // What the status line says after Optimize my PC ran: the restore point note, then what was done, shortened until it fits.
+        string OptimizedStatus(string restore, long freed, int done, int bad)
+        {
+            string r = restore ?? "", tail = " Turn off startup apps you don't need below.";
+            string junk = freed > 0 ? PcTune.Size(freed) + " of junk cleaned" : "no junk to clean", junkShort = freed > 0 ? PcTune.Size(freed) + " cleaned" : "no junk to clean";
+            string sets = done > 0 ? ", " + done + " Windows setting" + (done == 1 ? "" : "s") + " set for games" : "", setsShort = done > 0 ? ", " + done + " setting" + (done == 1 ? "" : "s") + " set" : "";
+            string refused = bad > 0 ? ", " + bad + " refused by Windows" : "", refusedShort = bad > 0 ? ", " + bad + " refused" : "";
+            return FitStatus("", r + "Optimized: " + junk + sets + refused + "." + tail, r + "Optimized: " + junk + sets + refused + ".",
+                             r + "Optimized: " + junkShort + setsShort + refused + ".", r + "Optimized: " + junkShort + setsShort + refusedShort + ".");
         }
 
         void ShowConfirmBar(Action onYes)
@@ -32256,9 +32300,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.134";
+        public const string Version = "2.0.135";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "The Optimization check-up and Your PC now say whether each drive is an SSD or a hard drive, so you can see where games will load slowly. It only reads your drives and changes nothing.";
+        public const string WhatsNew = "Clean junk files now also clears the old web cache of Discord, Opera and Opera GX, Vivaldi and Firefox, and Windows' leftover update-sharing cache. It keeps your logins, history and settings, and only touches files that are 2 days old or more. The questions that Optimize my PC and Clean junk files ask now fit on one line instead of being cut off.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
