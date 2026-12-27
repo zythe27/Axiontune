@@ -18486,7 +18486,7 @@ namespace MouseSettingsApp
         void AskDropChanges(bool changed, Action go)
         {
             if (!changed) { go(); return; }
-            ShowConfirmBox("You have changes that aren't saved in the controller. Drop them?", "", "Drop them", go);
+            ShowConfirmBox("You have changes that aren't saved in the controller. Drop them?", "", "Drop them", go, "Drop the changes you haven't saved in the controller?");
         }
 
         // ---------------- Mouse hardware page (polling rate + DPI stored in the mouse)
@@ -18967,7 +18967,9 @@ namespace MouseSettingsApp
             {
                 ShowConfirmBox("Change your keyboard's polling rate to " + hz + " Hz?",
                     "The keyboard restarts itself for a couple of seconds, so don't type until it's back.",
-                    "Change to " + hz + " Hz", () => SetKeyboardRate(hz, true));
+                    "Change to " + hz + " Hz", () => SetKeyboardRate(hz, true),
+                    "Set your keyboard to " + hz + " Hz? It restarts for a few seconds, so don't type until it's back.",
+                    "Set your keyboard to " + hz + " Hz? It restarts, so don't type for a few seconds.");
                 return;
             }
             kbBusy = true;
@@ -19314,7 +19316,9 @@ namespace MouseSettingsApp
                         if (err != null) { ocInfo.Text = err; SetStatus("Driver not changed: " + err); }
                         else SetStatus("Driver installed. Pick 2K or 4K Hz above.");
                     });
-                });
+                },
+                "Install the faster polling driver? Axiontune makes a backup first, and Undo puts the old one back.",
+                "Install the faster polling driver? Undo puts the old one back.");
         }
 
         void UndoPollingDriver()
@@ -19331,7 +19335,7 @@ namespace MouseSettingsApp
                     if (err != null) { ocInfo.Text = err; SetStatus("Driver not changed: " + err); }
                     else SetStatus("Old driver put back.");
                 });
-            });
+            }, "Put the old driver back (1K Hz)? Windows asks for your OK.");
         }
 #endif
 
@@ -20029,7 +20033,8 @@ namespace MouseSettingsApp
                         SetStatus(err ?? "Shooter preset saved: 3% stick deadzone, hair triggers at 10%. Fine-tune anything below.");
                         LoadPadSettings(); GmPadDone();
                     });
-                });
+                }, "Set the profile in use for shooters (3% stick deadzone, 10% hair triggers)? The controller reconnects.",
+                   "Set the profile in use for shooters? 3% deadzone, 10% hair triggers.");
             };
             p.Controls.Add(preset);
 
@@ -20497,7 +20502,8 @@ namespace MouseSettingsApp
             {
                 ShowConfirmBox("Set your controller's polling rate to " + hz + " Hz?",
                     "It's saved inside the controller for all profiles.",
-                    "Set " + hz + " Hz", () => SetPadRate(hz, true));
+                    "Set " + hz + " Hz", () => SetPadRate(hz, true),
+                    "Set your controller to " + hz + " Hz? It's saved in the controller for all profiles.");
                 return;
             }
             padBusy = true;
@@ -21188,9 +21194,15 @@ namespace MouseSettingsApp
                 SetStatus("Kept: " + monRevertWhat + ".");
                 ShowMonitorInfo();
             });
-            SetStatus("Keep " + what + "? Click Confirm (bottom right) within 15 s, or it goes back.");
+            SetStatus(KeepAsk());
             monRevertTimer.Start();
             ShowMonitorInfo();
+        }
+
+        string KeepAsk()
+        {
+            string s = " within " + monRevertLeft + " s, or it goes back.";
+            return FitStatus("", "Keep " + monRevertWhat + "? Click Confirm (bottom right)" + s, "Keep " + monRevertWhat + "? Click Confirm" + s, "Keep these display settings? Click Confirm (bottom right)" + s, "Keep these display settings? Click Confirm" + s);
         }
 
         void MonRevertTick()
@@ -21200,7 +21212,7 @@ namespace MouseSettingsApp
             bool cancelled = confirmBtn != null && !confirmBtn.Visible;
             if (monRevertLeft > 0 && !cancelled)
             {
-                SetStatus("Keep " + monRevertWhat + "? Click Confirm (bottom right) within " + monRevertLeft + " s, or it goes back.");
+                SetStatus(KeepAsk());
                 return;
             }
             MonRevertNow();
@@ -21839,7 +21851,10 @@ namespace MouseSettingsApp
             try { combo.SelectedIndex = vals.IndexOf(old); } finally { monFilling = false; }
             ShowConfirmBox("Switch to " + f.ValueName(v) + "?",
                 "The monitor will show what's plugged into " + f.ValueName(v) + " instead of this PC. To come back, use the monitor's own buttons.",
-                "Switch", () => { f.Cur = v; OsdQueue(f.Code, v, true); ShowOsdRows(); });
+                "Switch", () => { f.Cur = v; OsdQueue(f.Code, v, true); ShowOsdRows(); },
+                "Switch to " + f.ValueName(v) + "? This PC leaves the screen. To come back, use the monitor's own buttons.",
+                "Switch to " + f.ValueName(v) + "? Only the monitor's own buttons bring this PC back.",
+                "Switch input? Only the monitor's own buttons bring this PC back.");
         }
 
         void OsdAction(Ddc.Feature f)
@@ -21852,7 +21867,8 @@ namespace MouseSettingsApp
             }
             ShowConfirmBox(all ? "Factory reset the monitor?" : "Reset the monitor's colors?",
                 all ? "Every setting in the monitor's own menu goes back to how it came from the factory." : "The monitor's color settings go back to how they came from the factory.",
-                "Reset", () => { OsdQueue(f.Code, 1, true); osdResetAfter = true; });
+                "Reset", () => { OsdQueue(f.Code, 1, true); osdResetAfter = true; },
+                all ? "Factory reset the monitor? Every setting in its own menu goes back to how it came." : "Reset the monitor's colors? They go back to how they came from the factory.");
         }
         bool osdResetAfter, osdFresh, osdBestBatch;
         string osdKey;
@@ -22081,7 +22097,8 @@ namespace MouseSettingsApp
                     UseBestDisplaySettings(done == 0 ? "No monitor answered over DDC/CI, so their own settings weren't changed. "
                         : (done == 1 ? "Monitor" : done + " monitors") + " set to the top YouTube settings" + (failed > 0 ? " (one didn't take every setting)" : "") + ". ");
                 });
-            });
+            }, "Use the best settings on " + (mons.Count == 1 ? "your monitor" : "all " + mons.Count + " monitors") + " (brightness 70, factory colors, fastest Hz)? Undo puts yours back.",
+               "Use the best settings on " + (mons.Count == 1 ? "your monitor" : "all " + mons.Count + " monitors") + " (brightness 70)? Undo puts yours back.");
         }
         void OsdUndoBest()
         {
@@ -22826,7 +22843,8 @@ namespace MouseSettingsApp
             string what = krWasdOnly ? "W, A, S and D" : "all " + targets.Count + " keys";
             ShowConfirmBox("Set " + what + " to " + (act / 1000.0).ToString("0.00") + " mm actuation" +
                 (rapid ? ", rapid trigger on (" + (rtp / 1000.0).ToString("0.00") + " / " + (rtr / 1000.0).ToString("0.00") + " mm)?" : ", rapid trigger off?"),
-                "", "Apply", () => ApplyKeyResponseNow(targets, what, act, rtp, rtr, rapid));
+                "", "Apply", () => ApplyKeyResponseNow(targets, what, act, rtp, rtr, rapid),
+                "Set " + what + " to " + (act / 1000.0).ToString("0.00") + " mm" + (rapid ? ", rapid trigger " + (rtp / 1000.0).ToString("0.00") + " / " + (rtr / 1000.0).ToString("0.00") + " mm?" : ", rapid trigger off?"));
         }
 
         void ApplyKeyResponseNow(List<int> targets, string what, int act, int rtp, int rtr, bool rapid)
@@ -23996,7 +24014,7 @@ namespace MouseSettingsApp
                     ShowNetTest(true);
                     try { File.Delete(NetTuner.StopFile); } catch { }
                 });
-            });
+            }, "Set " + sets.Count + " and test " + settingCount + " settings (about " + minutes + " min)? Internet drops briefly.");
         }
 
         void StopNetTest()
@@ -24218,7 +24236,7 @@ namespace MouseSettingsApp
                 NetTuner.SaveBackup(backup);
                 return NetTuner.Apply(todo.Select(c => new KeyValuePair<NetAdapter, NetProp>(c.Adapter, c.Prop)), p => todo.First(c => c.Prop == p).ToReg);
             }, todo.Count, 2);
-            });
+            }, "Set " + todo.Count + " network settings to Windows defaults? Internet drops briefly.");
         }
 
         // Every setting the adapter driver offers (Device Manager > Advanced), each with a list of its allowed values.
@@ -24332,7 +24350,7 @@ namespace MouseSettingsApp
                     NetTuner.SaveBackup(backup);
                     return NetTuner.Apply(todo.Select(kv => new KeyValuePair<NetAdapter, NetProp>(tgt, kv.Key)), p => todo.First(x => x.Key == p).Value);
                 }, todo.Count, 3);
-            });
+            }, "Set " + todo.Count + " setting" + (todo.Count == 1 ? "" : "s") + " on this adapter? Internet drops for a few seconds.");
         }
 
         void UndoNetwork()
@@ -24356,7 +24374,7 @@ namespace MouseSettingsApp
                     var kv = back.First(x => x.Value == p);
                     return backup[kv.Key.Name + "\t" + p.Keyword];
                 }), back.Count, 0);
-            });
+            }, "Put " + back.Count + " network settings back? Internet drops for a few seconds.");
         }
 
         // Runs a change in the background, reads everything again and says how it went.
@@ -25564,7 +25582,8 @@ namespace MouseSettingsApp
                     SetStatus(err ?? (to > 0 ? "This PC's uploads are now kept under " + to + " Mbps, also after a restart." : "Upload limit removed."));
                     RefreshLagLimit();
                 });
-            });
+            }, ask + " Windows evens out big uploads, so games lag less. It asks for your OK.",
+               ask + " Windows asks for your OK.");
         }
 
         void ShowLag(LagTest.Result r)
@@ -31678,7 +31697,10 @@ namespace MouseSettingsApp
                 int use = gsInUse;
                 if (alsoTo < 1 && use >= 1 && use <= 4 && edit.Profile != use)
                     ShowConfirmBox("Saved to profile " + edit.Profile + ", but the controller is using profile " + use + ". Put these buttons on profile " + use + " too?" + tail, "", "Save",
-                        () => SaveGameSirTo(edit, edit, use));
+                        () => SaveGameSirTo(edit, edit, use),
+                        "Saved to profile " + edit.Profile + ". Put these buttons on profile " + use + " (the one in use) too?" + tail,
+                        "Saved to profile " + edit.Profile + ". Also save to profile " + use + ", in use now?" + tail,
+                        "Saved. Also save to profile " + use + ", the one in use?" + tail);
                 else SetStatus("Saved to profile " + prof + " on the controller." + tail);
                 LoadGameSirButtons(prof);
             });
@@ -31857,18 +31879,27 @@ namespace MouseSettingsApp
         Action pendingConfirm;
 
         // Asks in the status line and lights up Confirm / Cancel at the bottom right (no pop-up).
-        void ShowConfirmBox(string title, string text, string yesText, Action onYes)
+        // `shorter`: other ways to say the whole question, most to least wordy, for when title + text doesn't fit on that one line.
+        void ShowConfirmBox(string title, string text, string yesText, Action onYes, params string[] shorter)
         {
 #if STORE
             string ask = string.IsNullOrEmpty(text) ? title : title + "\r\n\r\n" + text;
             if (MessageBox.Show(this, ask, "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.OK && onYes != null) onYes();
 #else
             ShowConfirmBar(onYes);
-            SetStatus(title + ConfirmHint);
+            SetStatus(FitAsk(string.IsNullOrEmpty(text) ? title : title + " " + text, shorter));
 #endif
         }
 
-        const string ConfirmHint = "  Click Confirm (bottom right) to go ahead.";
+        const string ConfirmHint = "  Click Confirm (bottom right) to go ahead.", ConfirmHintShort = "  Click Confirm.";
+
+        // The first wording that fits whole. The hint gets shorter before the question does: what a change does matters more.
+        string FitAsk(string full, string[] shorter)
+        {
+            var all = new List<string>();
+            foreach (var q in new[] { full }.Concat(shorter)) { all.Add(q + ConfirmHint); all.Add(q + ConfirmHintShort); }
+            return FitStatus("", all.ToArray());
+        }
 
         // The status line is one line wide and cuts off what doesn't fit. Of the texts given (most to least wordy) this returns
         // the first one that fits whole (with `tail` after it), at whatever size the app is, so nothing is cut off.
@@ -32132,7 +32163,8 @@ namespace MouseSettingsApp
                 SetStatus("Installed. Opening the installed Axiontune...");
                 LaunchInstalledAfterExit = true;
                 QuitApp();
-            });
+            }, "Welcome! Install Axiontune on this PC? It adds it to Start and your desktop. Cancel just tries it.",
+               "Install Axiontune on this PC? Cancel to just try it from this folder.");
         }
 
         void DoInstall()
@@ -32144,7 +32176,8 @@ namespace MouseSettingsApp
             {
                 LaunchInstalledAfterExit = true;
                 QuitApp();
-            });
+            }, "Installed! Switch to the installed Axiontune now? It's in your Start menu and on your desktop.",
+               "Installed! Switch to the installed Axiontune now?");
         }
 
         Button adminBtn;
@@ -32185,7 +32218,8 @@ namespace MouseSettingsApp
                     OpenTaskAfterExit = true;
                     QuitApp();
                 });
-            });
+            }, "Start as admin so settings stop asking? Axiontune moves to Program Files. Windows asks once.",
+               "Start as admin? Axiontune moves to Program Files. Windows asks once.");
         }
 #endif
 
@@ -32216,13 +32250,14 @@ namespace MouseSettingsApp
                 SetStatus("Done. Axiontune is starting again normally...");
                 OpenUserCopyAfterExit = true;
                 QuitApp();
-            });
+            }, "Stop starting as admin? Axiontune moves back to your folder, and Windows asks again for changes.",
+               "Stop starting as admin? Axiontune moves back to your folder.");
         }
 #endif
 
         void DoUninstall()
         {
-            ShowConfirmBox("Remove Axiontune from this PC? Your devices stay set up the way they are now.", "", "Remove", DoUninstallNow);
+            ShowConfirmBox("Remove Axiontune from this PC? Your devices stay set up the way they are now.", "", "Remove", DoUninstallNow, "Remove Axiontune from this PC? Your devices stay set up as they are.");
         }
 
         void DoUninstallNow()
@@ -32300,9 +32335,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.135";
+        public const string Version = "2.0.136";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Clean junk files now also clears the old web cache of Discord, Opera and Opera GX, Vivaldi and Firefox, and Windows' leftover update-sharing cache. It keeps your logins, history and settings, and only touches files that are 2 days old or more. The questions that Optimize my PC and Clean junk files ask now fit on one line instead of being cut off.";
+        public const string WhatsNew = "CEvery question Axiontune asks before a change now fits on its line at every app size, instead of being cut off. Many also say what will happen, such as your keyboard restarting for a moment or a monitor reset putting every setting back to factory.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
