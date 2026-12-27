@@ -1,6 +1,6 @@
-version=2.0.139
-notes=Whole PC now tells you when Windows is waiting for a restart to finish an update, so you can restart before you play.
-Axiontune.cs=1e1ac27782436f966e522be5d5ae77f4e5637e94325f64a279ba3706628145db
+version=2.0.140
+notes=Game settings now aim for the most FPS with a clear picture. Optimize all games keeps shadows and effects low, but sets sharper anti-aliasing and the full resolution scale where it costs almost nothing, and the tips for The Finals, Fortnite, VALORANT, CS2, Call of Duty, Apex, Overwatch 2, Rainbow Six, PUBG, Marvel Rivals, ARC Raiders and Helldivers 2 follow written pro guides. After you press Optimize all games once, new games are set by themselves.
+Axiontune.cs=d7b82fb41c63a4b475ef373fa9b5b014934dc9780bfd7c7792a20fcbc870faee
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=295910a51eb9c0d23d5eaa7704551c4f83904cc550fd05145419081845106486
+Axiontune.cs.gz=21b04bdae4e3f065edb6bd03af53db4c4f41b3044acae79870473f7fc0b1c5d5

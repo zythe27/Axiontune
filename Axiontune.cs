@@ -12773,6 +12773,13 @@ namespace MouseSettingsApp
         }
         public static string PingWinPos { get { return Opt("pingwin"); } set { SetOpt("pingwin", value); } }
         public static string GameAdvicePick { get { return Opt("gameadvice"); } set { SetOpt("gameadvice", value); } }
+        // Games found later are set by themselves once Optimize all games was used (Put back all turns it off); the games already handled.
+        public static bool GameAuto { get { return Opt("gameauto") == "1"; } set { SetOpt("gameauto", value ? "1" : "0"); } }
+        public static HashSet<string> GameAutoDone
+        {
+            get { return new HashSet<string>(Opt("gameautodone").Split('|').Where(x => x.Length > 0), StringComparer.OrdinalIgnoreCase); }
+            set { SetOpt("gameautodone", string.Join("|", value.Select(x => x.Replace("|", " ")).ToArray())); }
+        }
         public static int AppMode { get { int v = GetInt("appmode"); return v >= 0 && v <= 2 ? v : 0; } set { SetInt("appmode", value); } }
         public static string AppPicks
         {
@@ -18023,6 +18030,10 @@ namespace MouseSettingsApp
             var rateTimer = new System.Windows.Forms.Timer { Interval = 3000 };
             rateTimer.Tick += delegate { rateTimer.Interval = 30000; CheckSavedPollRate(); };
             rateTimer.Start();
+
+            var gameAutoTimer = new System.Windows.Forms.Timer { Interval = 90000 };
+            gameAutoTimer.Tick += delegate { gameAutoTimer.Interval = 30 * 60 * 1000; GameAutoCheck(); };
+            gameAutoTimer.Start();
 
             FormClosing += OnFormClosing;
             FormClosed += delegate
@@ -29670,6 +29681,20 @@ namespace MouseSettingsApp
 
         // ---------------- what's new after an update
 
+        // After Optimize all games was used once, games that show up later are set by themselves (not while a game is open).
+        void GameAutoCheck()
+        {
+            if (!Store.GameAuto) return;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                List<string> set = null;
+                try { set = GameAdvisor.AutoPass(); } catch { }
+                if (set == null || set.Count == 0) return;
+                string names = set.Count <= 2 ? string.Join(" and ", set.ToArray()) : set[0] + ", " + set[1] + " and " + (set.Count - 2) + " more";
+                try { BeginInvoke((Action)(() => { try { tray.ShowBalloonTip(6000, "Axiontune set up " + names, "Its graphics are set for your PC. Game settings → Put back all undoes it.", ToolTipIcon.Info); } catch { } })); } catch { }
+            });
+        }
+
         void CheckWhatsNew()
         {
             string seen;
@@ -32351,9 +32376,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.139";
+        public const string Version = "2.0.140";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Whole PC now tells you when Windows is waiting for a restart to finish an update, so you can restart before you play.";
+        public const string WhatsNew = "Game settings now aim for the most FPS with a clear picture. Optimize all games keeps shadows and effects low, but sets sharper anti-aliasing and the full resolution scale where it costs almost nothing, and the tips for The Finals, Fortnite, VALORANT, CS2, Call of Duty, Apex, Overwatch 2, Rainbow Six, PUBG, Marvel Rivals, ARC Raiders and Helldivers 2 follow written pro guides. After you press Optimize all games once, new games are set by themselves.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -34162,7 +34187,7 @@ namespace MouseSettingsApp
         static IEnumerable<string> SafeDirs(string d) { try { return Directory.GetDirectories(d); } catch { return new string[0]; } }
         static string Pretty(string folder)
         {
-            var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "FortniteGame", "Fortnite" }, { "PioneerGame", "ARC Raiders" }, { "VALORANT", "VALORANT" }, { "TslGame", "PUBG: BATTLEGROUNDS" }, { "RSDragon", "Marvel Rivals" }, { "Marvel", "Marvel Rivals" }, { "DeadByDaylight", "Dead by Daylight" }, { "Wardogs", "WARDOGS" } };
+            var known = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { { "FortniteGame", "Fortnite" }, { "PioneerGame", "ARC Raiders" }, { "VALORANT", "VALORANT" }, { "TslGame", "PUBG: BATTLEGROUNDS" }, { "RSDragon", "Marvel Rivals" }, { "Marvel", "Marvel Rivals" }, { "DeadByDaylight", "Dead by Daylight" }, { "Wardogs", "WARDOGS" }, { "Discovery", "THE FINALS" } };
             string n;
             if (known.TryGetValue(folder, out n)) return n;
             return Regex.Replace(Regex.Replace(folder, "Game$", ""), "([a-z])([A-Z])", "$1 $2").Trim();
@@ -34181,7 +34206,8 @@ namespace MouseSettingsApp
             add("sg.FoliageQuality", "0");
             add("sg.ViewDistanceQuality", s.Tier >= 1 ? "2" : "1");
             add("sg.ShadingQuality", s.Tier >= 2 ? "2" : "1");
-            add("sg.AntiAliasingQuality", s.Tier >= 2 ? "2" : "1");
+            add("sg.AntiAliasingQuality", s.Tier >= 3 ? "3" : s.Tier >= 2 ? "2" : "1");   // a sharper picture, nearly free on a top card
+            if (s.Tier >= 1) add("sg.ResolutionQuality", "100.000000");   // never draw below the screen's own size: that is what turns a game blurry
             add("bUseVSync", "False");
             add("FrameRateLimit", "0.000000");
             add("FullscreenMode", "0"); add("LastConfirmedFullscreenMode", "0"); add("PreferredFullscreenMode", "0");
@@ -34412,6 +34438,55 @@ namespace MouseSettingsApp
         }
 
         public static bool HasBackup(string path) { return File.Exists(path + ".axiontune-backup"); }
+
+        // ---- new games, set by themselves: after Optimize all games was used once, a game whose settings file shows up later
+        // gets the settings for this PC, with a backup, the same way. Never while a game is open or an app is full screen.
+        static readonly object autoLock = new object();
+        [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+        // Windows' own "is something full screen?" answer: busy, a game in full screen, presentation mode, or a full-screen app.
+        static bool FullScreenBusy()
+        {
+            try { int st; return SHQueryUserNotificationState(out st) == 0 && (st == 2 || st == 3 || st == 4 || st == 7); }
+            catch { return false; }
+        }
+        // cfg: game -> its settings file. Returns the games it set now.
+        public static List<string> AutoSet(Dictionary<string, string> cfg, Setup s)
+        {
+            var set = new List<string>();
+            if (cfg == null || s == null || !Store.GameAuto) return set;
+            lock (autoLock)
+            {
+                try { if (GameNet.OpenGame() != null || FullScreenBusy()) return set; } catch { }
+                var done = Store.GameAutoDone;
+                bool dirty = false;
+                foreach (var kv in cfg)
+                {
+                    if (done.Contains(kv.Key)) continue;
+                    try
+                    {
+                        int present, c = ApplyUnreal(kv.Value, s, out present);
+                        if (present == 0) continue;   // its file has none of the settings yet: look again later
+                        done.Add(kv.Key); dirty = true;
+                        if (c > 0) set.Add(kv.Key);
+                    }
+                    catch { }   // locked or open: it is tried again next time
+                }
+                if (dirty) Store.GameAutoDone = done;
+            }
+            set.Sort(StringComparer.OrdinalIgnoreCase);
+            return set;
+        }
+        // The same for the whole PC, from the tray: find the games and their files, set what is new.
+        public static List<string> AutoPass()
+        {
+            if (!Store.GameAuto) return new List<string>();
+            var s = ReadSetup();
+            var games = InstalledGames(false);
+            try { NotePlayed(); } catch { }
+            HashSet<string> wait;
+            var cfg = MatchConfigs(games, UnrealConfigs(), out wait);
+            return AutoSet(cfg, s);
+        }
         public static void RestoreUnreal(string path)
         {
             string backup = path + ".axiontune-backup";
@@ -34442,6 +34517,8 @@ namespace MouseSettingsApp
             row("Frame cap", s.Hz > 1 ? "Off, or " + Displays.VrrCap(s.MaxHz) + " FPS if you use G-Sync/FreeSync (stays inside its range)" : "Off, or a little below your refresh rate with G-Sync/FreeSync");
             row("Low latency", latency);
             row("Upscaling", up);
+            row("Sharpening", "50 to 80 with an upscaler (crisper, no FPS cost)");
+            row("Texture filtering", (s.Tier >= 3 ? "Anisotropic 16x" : s.Tier >= 1 ? "Anisotropic 8x" : "Anisotropic 4x") + " (almost free)");
             row("Textures", tex + (s.VramMb > 0 ? "  (" + Math.Round(s.VramMb / 1024.0) + " GB on the card)" : ""));
             row("Shadows", s.Tier >= 3 ? "Medium (Low gives more FPS)" : "Low");
             row("Effects / post-processing", "Low (less smoke and blur in fights)");
@@ -34451,6 +34528,7 @@ namespace MouseSettingsApp
 
             string tips = GameTips(game, s);
             if (tips.Length > 0) sb.Append("\r\nFor this game\r\n" + tips);
+            else if (game != null) sb.Append("\r\nNo researched tips for this game yet: the settings above are the ones for your PC level.\r\n");
             if (s.RamGb > 0 && s.RamGb < 16) sb.Append("\r\nWith " + s.RamGb + " GB of memory: close your browser and launchers while you play (Apps tab → Gaming).\r\n");
             if (s.Integrated) sb.Append("\r\nOn built-in graphics: plug a laptop in, and pick its gaming card in Windows Graphics settings (button on this tab) if it has one.\r\n");
             return sb.ToString();
@@ -34461,13 +34539,18 @@ namespace MouseSettingsApp
             if (game == null) return "";
             string g = game.ToLowerInvariant();
             var t = new List<string>();
-            if (g.Contains("fortnite")) { t.Add(s.Tier <= 1 ? "Rendering mode: Performance (much higher FPS on your card)" : "Rendering mode: DirectX 12"); t.Add("Nanite and Lumen: Off"); t.Add("3D resolution: 100%"); }
-            else if (g.Contains("valorant")) { t.Add("Multithreaded rendering: On"); t.Add("Material, texture, detail quality: Low (Valorant is CPU-bound)"); t.Add("Improve clarity: Off; Experimental sharpening: Off"); }
-            else if (g.Contains("counter-strike")) { t.Add("Boost player contrast: On"); t.Add("Shader detail: Low; Particle detail: Low"); t.Add("Multisampling: 4x MSAA" + (s.Tier == 0 ? " (or None for FPS)" : "")); }
-            else if (g.Contains("call of duty")) { t.Add("On-demand texture streaming: Off"); t.Add("Shader preload: let it finish before playing"); t.Add("VRAM scale target: 80%"); }
-            else if (g.Contains("apex")) { t.Add("Adaptive resolution FPS target: 0 (off)"); t.Add("Texture streaming budget: " + (s.VramMb >= 8000 ? "High" : "Medium")); t.Add("Model detail: Low; Ragdolls: Low"); }
-            else if (g.Contains("overwatch")) { t.Add("Reduce buffering: On"); t.Add("Render scale: 100%"); t.Add("Local fog detail: Low"); }
-            else if (g.Contains("rainbow six")) { t.Add("Use the Vulkan version if it runs better for you"); t.Add("Render scaling: 100"); t.Add("LOD quality: Medium"); }
+            string upscaler = s.Rtx ? "DLSS" : s.Arc ? "XeSS" : "FSR";
+            // textures only use the card's memory, not its speed: as high as the memory allows
+            string texq = s.VramMb >= 12000 ? "High or Ultra" : s.VramMb >= 8000 ? "High" : s.VramMb >= 6000 ? "Medium" : "Low";
+            string filt = s.Tier >= 3 ? "16x" : s.Tier >= 1 ? "8x" : "4x";
+            if (g.Contains("the finals")) { t.Add("Resolution scaling method: " + (s.Rtx ? (s.Tier >= 3 ? "DLAA (the sharpest), or DLSS Quality" : "DLSS Quality") : "TAAU at 100%, or " + upscaler + " Quality")); t.Add("Resolution scale: 100% (never Ultra Performance: it blurs the picture)"); t.Add("Motion blur and lens distortion: Off"); t.Add("Post-processing: Low (less blur); global illumination: Static"); t.Add("Textures: " + texq + " (memory, not FPS); view distance: Medium or High"); }
+            else if (g.Contains("fortnite")) { t.Add(s.Tier <= 1 ? "Rendering mode: Performance (much higher FPS on your card)" : "Rendering mode: DirectX 12"); t.Add("Nanite and Lumen: Off"); t.Add("Anti-aliasing: " + (s.Rtx && s.Tier >= 2 ? "DLSS Quality (sharp, and faster than native)" : s.Arc ? "XeSS Quality" : "TSR, or TAA if it shimmers")); t.Add("3D resolution: 100%; post-processing: Low (less blur)"); }
+            else if (g.Contains("valorant")) { t.Add("Multithreaded rendering: On"); t.Add("Material and detail quality: Low (the big FPS cost)"); t.Add("Texture quality: Medium (memory only); anisotropic filtering: 4x"); t.Add("Anti-aliasing: " + (s.Tier == 0 ? "None, or MSAA 2x if your FPS stays high" : "MSAA 2x")); t.Add("Improve clarity: Off (it costs FPS); experimental sharpening: On"); t.Add("Vignette, bloom, distortion and cast shadows: Off"); }
+            else if (g.Contains("counter-strike")) { t.Add("Boost player contrast: On"); t.Add("Anti-aliasing: " + (s.Tier >= 2 ? "4x MSAA" : "CMAA2") + "; FidelityFX Super Resolution: Disabled (it blurs)"); t.Add("Model and texture detail: Medium (Low smears skin and blood)"); t.Add("Texture filtering: Anisotropic " + filt); t.Add("Shadows, shader and particle detail: Low; ambient occlusion: Disabled"); }
+            else if (g.Contains("call of duty")) { t.Add("Render resolution: 100%; dynamic resolution: Off"); t.Add("Sharpening (FidelityFX CAS): 80 to 100"); t.Add("Textures: " + (s.VramMb >= 8000 ? "Medium or High" : "Low") + " (memory, not FPS)"); t.Add("Shadows, particles and reflections: Low (it still looks fine, and runs faster)"); t.Add("On-demand texture streaming: Off"); t.Add("Shader preload: let it finish before playing"); t.Add("VRAM scale target: 80%"); }
+            else if (g.Contains("apex")) { t.Add("Anti-aliasing: None (TSAA makes it soft); texture filtering: Bilinear"); t.Add("Adaptive resolution FPS target: 0 (off)"); t.Add("Texture streaming budget: " + (s.VramMb >= 8000 ? "High" : "Medium")); t.Add("Model detail and ragdolls: Low; ambient occlusion and volumetric lighting: Off"); }
+            else if (g.Contains("overwatch")) { t.Add("Dynamic render scale: Off (the usual reason the picture turns blurry)"); t.Add("Render scale: 100%; reduce buffering: On"); t.Add("Texture quality: " + texq + " (memory, not FPS); local fog detail: Low"); }
+            else if (g.Contains("rainbow six")) { t.Add("Render scaling: 100; T-AA sharpness: 50 (more with an upscaler)"); t.Add("Texture quality: " + (s.VramMb >= 8000 ? "High" : "Medium") + "; texture filtering: Anisotropic 4x"); t.Add("LOD quality: Very High (nearly free, and heads are easier to see)"); t.Add("Shading quality: Low (about 20 FPS back); reflections and VFX: Low"); }
             else if (g.Contains("league of legends")) { t.Add("Frame rate cap: Uncapped or " + (s.Hz > 1 ? s.MaxHz * 2 + "" : "240")); t.Add("Wait for vertical sync: Off"); }
             else if (g.Contains("warframe")) { t.Add("Dynamic resolution / upscaling: " + (s.Tier >= 2 ? "Quality" : "Balanced")); t.Add("Particle quality: " + (s.Tier >= 2 ? "Medium" : "Low")); t.Add("Vertical sync: Off; frame limit: your refresh rate"); }
             else if (g.Contains("roblox")) { t.Add("Graphics mode: Manual, quality " + new[] { "3", "5", "7", "9" }[s.Tier]); }
@@ -34476,10 +34559,11 @@ namespace MouseSettingsApp
             else if (g.Contains("deadlock")) { t.Add("Boost player contrast / Low latency: On"); }
             else if (g.Contains("dota")) { t.Add("Rendering API: Vulkan or DirectX 11, whichever runs smoother"); t.Add("Game screen render quality: " + new[] { "Low", "Medium", "High", "High" }[s.Tier]); t.Add("Vertical sync: Off"); }
             else if (g.Contains("rocket league")) { t.Add("Render quality: " + new[] { "Performance", "Quality", "High Quality", "High Quality" }[s.Tier]); t.Add("Frame rate cap: " + (s.Hz > 1 ? s.MaxHz + " or higher" : "Uncapped")); t.Add("Bloom and ambient occlusion: Off"); }
-            else if (g.Contains("pubg")) { t.Add("Anti-aliasing: Medium; Post-processing: Very Low"); t.Add("Shadows and effects: Low"); t.Add("Foliage: Very Low (it also makes players easier to see)"); }
-            else if (g.Contains("marvel rivals")) { t.Add("Graphics preset: " + new[] { "Low", "Medium", "High", "High" }[s.Tier]); t.Add("Frame generation: Off (it adds delay)"); t.Add("Reduce latency: On if you have it"); }
+            else if (g.Contains("pubg")) { t.Add("Render scale: 100; anti-aliasing: Medium (higher looks blurry)"); t.Add("Textures: " + (s.VramMb >= 8000 ? "High" : "Medium") + "; post-processing: Very Low (a big FPS gain)"); t.Add("Shadows, effects and foliage: Very Low (foliage also makes players easier to see)"); t.Add("View distance: Low; motion blur: Off"); }
+            else if (g.Contains("marvel rivals")) { t.Add("Anti-aliasing: " + (s.Rtx ? "DLSS Quality" : "TAAU at 100%, Quality mode") + "; sharpening: 70 to 80"); t.Add("Model, effects, foliage and post-processing: Low; shadows: Medium"); t.Add("Textures: " + texq + " (memory, not FPS); reflections: Off; global illumination: Low"); t.Add("Frame generation: Off (it adds delay)"); t.Add("Reduce latency: On if you have it"); }
+            else if (g.Contains("arc raiders")) { t.Add("Upscaling: " + (s.Rtx ? (s.Tier >= 3 ? "DLAA (DLSS Quality at 100%)" : "DLSS Quality") : upscaler + " Quality") + "; anti-aliasing: Epic"); t.Add("Global illumination: Static; reflections: Medium; foliage: Low"); t.Add("Motion blur: Off; textures: " + texq + " (memory, not FPS)"); }
             else if (g.Contains("dead by daylight")) { t.Add("Frame rate limit: your screen's refresh rate"); t.Add("Shadow and post-process quality: Low"); }
-            else if (g.Contains("helldivers")) { t.Add("Upscaling: on, Quality mode, if your card is mid-range"); t.Add("Shadows and volumetric fog: Low"); }
+            else if (g.Contains("helldivers")) { t.Add("Render scale: " + new[] { "Balanced", "Quality", "Ultra Quality", "Native" }[s.Tier] + " (Native is the clearest)"); t.Add("Anti-aliasing: On; sharpness: 0.75 to 1.0 when you upscale"); t.Add("Textures: " + texq + " (memory, not FPS)"); t.Add("Shadows, particles, reflections and volumetric fog: Low; SSGI: Off"); }
             else if (g.Contains("tarkov")) { t.Add("Texture quality: " + (s.VramMb >= 8000 ? "High" : "Medium")); t.Add("Shadows and grass shadows: Low"); t.Add("Turn off Z-blur and chromatic aberration"); }
             else if (g.Contains("forza")) { t.Add("These are racing settings: you can raise shadows and effects one step"); }
             return string.Concat(t.Select(x => "  " + x + "\r\n"));
@@ -34568,7 +34652,7 @@ namespace MouseSettingsApp
             pick.SelectedIndexChanged += delegate
             {
                 string game = pick.SelectedIndex <= 0 ? null : (string)pick.SelectedItem;
-                if (s != null) text.Text = GameAdvisor.Advice(s, game);
+                if (s != null) text.Text = GameAdvisor.Advice(s, game) + (embedded && game == null ? "\r\nNew games: after you press Optimize all games once, Axiontune sets new games by itself when their settings file shows up (a copy is kept, and never while a game is open). Put back all turns that off.\r\n" : "");
                 ShowButtons();
                 try { Store.GameAdvicePick = game ?? ""; } catch { }
             };
@@ -34612,17 +34696,18 @@ namespace MouseSettingsApp
             var names = new List<string>(list.Names);
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                GameAdvisor.Setup now = null; Dictionary<string, string> found, cfg = null; HashSet<string> wait = null;
+                GameAdvisor.Setup now = null; Dictionary<string, string> found, cfg = null; HashSet<string> wait = null; List<string> auto = null;
                 try { now = GameAdvisor.ReadSetup(); } catch { }
                 try { GameAdvisor.NotePlayed(); } catch { }
                 try { found = GameAdvisor.UnrealConfigs(); cfg = GameAdvisor.MatchConfigs(names, found, out wait); } catch { }
-                try { BeginInvoke((Action)(() => { rescanning = false; if (!IsDisposed && !scanning) { try { Adopt(now, cfg, wait); } catch { } } RunAfterRescan(); })); }
+                try { auto = GameAdvisor.AutoSet(cfg, now ?? s); } catch { }   // only after Optimize all games was used once
+                try { BeginInvoke((Action)(() => { rescanning = false; if (!IsDisposed && !scanning) { try { Adopt(now, cfg, wait, auto); } catch { } } RunAfterRescan(); })); }
                 catch { rescanning = false; }
             });
         }
         void RunAfterRescan() { var a = afterRescan; afterRescan = null; if (a != null && !IsDisposed) a(); }
 
-        void Adopt(GameAdvisor.Setup now, Dictionary<string, string> cfg, HashSet<string> wait)
+        void Adopt(GameAdvisor.Setup now, Dictionary<string, string> cfg, HashSet<string> wait, List<string> auto)
         {
             if (now != null && !(now.Gpu.StartsWith("Unknown") && s != null && !s.Gpu.StartsWith("Unknown"))) s = now;   // a failed read of the card keeps what was known
             if (cfg == null) return;
@@ -34630,12 +34715,20 @@ namespace MouseSettingsApp
             configs = cfg;
             waiting = wait ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (embedded && s != null && list != null) setup.Text = SetupLine(list.Names.Count);
-            if (gained.Count > 0) note.Text = "Found settings for " + Few(gained) + ": Axiontune can set " + (gained.Count == 1 ? "it" : "them") + " now.";
+            if (auto != null && auto.Count > 0) Say("Set " + Few(auto) + " for your PC by itself. Put back all undoes it.", "Set " + Games(auto.Count) + " for your PC by itself. Put back all undoes it.");
+            else if (gained.Count > 0) Say("Found settings for " + Few(gained) + ": Axiontune can set " + (gained.Count == 1 ? "it" : "them") + " now.", "Found settings for " + Games(gained.Count) + ": Axiontune can set " + (gained.Count == 1 ? "it" : "them") + " now.");
             ShowButtons();
         }
 
         // "A", "A and B", "A, B and 3 more": two names at most, so a note stays on its line.
         static string Few(List<string> l) { return l.Count <= 2 ? string.Join(" and ", l.ToArray()) : l[0] + ", " + l[1] + " and " + (l.Count - 2) + " more"; }
+        static string Games(int n) { return n + " game" + (n == 1 ? "" : "s"); }
+        // The first wording that fits the note's line (the last one is short whatever the games are called).
+        void Say(params string[] options)
+        {
+            foreach (var o in options) if (TextRenderer.MeasureText(o, note.Font).Width <= note.Width - 8) { note.Text = o; return; }
+            note.Text = options[options.Length - 1];
+        }
 
         string SetupLine(int gameCount)
         {
@@ -34674,8 +34767,8 @@ namespace MouseSettingsApp
                             if (refresh)
                             {
                                 var added = games.Where(g => !before.Contains(g)).ToList();
-                                note.Text = added.Count == 0 ? "No new games found. Everything on this PC is already listed."
-                                    : added.Count + " new game" + (added.Count == 1 ? "" : "s") + " found: " + string.Join(", ", added.Take(4).ToArray()) + (added.Count > 4 ? " and " + (added.Count - 4) + " more." : ".");
+                                if (added.Count == 0) note.Text = "No new games found. Everything on this PC is already listed.";
+                                else Say(added.Count + " new game" + (added.Count == 1 ? "" : "s") + " found: " + string.Join(", ", added.Take(4).ToArray()) + (added.Count > 4 ? " and " + (added.Count - 4) + " more." : "."), Games(added.Count) + " new, found: " + Few(added) + ".", Games(added.Count) + " new found.");
                             }
                         }));
                     }
@@ -34771,7 +34864,7 @@ namespace MouseSettingsApp
             string open = GameNet.OpenGame();
             if (open != null) { note.Text = "Close " + open + " first: a game saves its own settings over these when it quits."; return; }
             string names = string.Join(", ", can.Take(6).ToArray()) + (can.Count > 6 ? " and " + (can.Count - 6) + " more" : "");
-            if (MessageBox.Show(TopLevelControl, "Set the graphics of " + can.Count + " game" + (can.Count == 1 ? "" : "s") + " for this PC?\n\n" + names + "\n\nClose your games first. Axiontune keeps a copy of each settings file, so Put back all undoes it.", "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            if (MessageBox.Show(TopLevelControl, "Set the graphics of " + can.Count + " game" + (can.Count == 1 ? "" : "s") + " for this PC?\n\n" + names + "\n\nClose your games first. Axiontune keeps a copy of each settings file, so Put back all undoes it.\n\nGames you add later are set the same way by themselves, until you press Put back all.", "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             int done = 0, changed = 0, same = 0;
             var said = new List<string>();
             var failed = new List<string>();
@@ -34786,15 +34879,29 @@ namespace MouseSettingsApp
                 }
                 catch { failed.Add(g); }
             }
-            var parts = new List<string>();
-            if (wait.Count > 0) parts.Add("Play " + Few(wait) + " once, then press again.");
-            if (empty.Count > 0) parts.Add(Few(empty) + (empty.Count == 1 ? " has" : " have") + " no settings in its file yet: change one in the game and quit.");
-            if (failed.Count > 0) parts.Add("Couldn't change " + Few(failed) + " (is it open?).");
-            if (done > 0) parts.Add("Changed " + done + " game" + (done == 1 ? "" : "s") + ": " + Few(said) + ".");
-            if (same > 0) parts.Add(same + " already set.");
-            if (parts.Count == 0) parts.Add("Nothing needed changing.");
-            else if (done > 0 && wait.Count == 0 && empty.Count == 0 && failed.Count == 0) parts.Add("Start a game to see it.");
-            note.Text = string.Join(" ", parts.ToArray());
+            try
+            {
+                // these are handled now: new games are set by themselves from here on
+                var handled = Store.GameAutoDone;
+                foreach (var g in can) if (!failed.Contains(g) && !empty.Contains(g)) handled.Add(g);
+                Store.GameAutoDone = handled;
+                Store.GameAuto = true;
+            }
+            catch { }
+            // what happened, with the games' names if they fit the line, else with counts
+            Func<bool, string> sum = full =>
+            {
+                var parts = new List<string>();
+                if (wait.Count > 0) parts.Add("Play " + (full ? Few(wait) : Games(wait.Count)) + " once, then press again.");
+                if (empty.Count > 0) parts.Add((full ? Few(empty) : Games(empty.Count)) + (empty.Count == 1 ? " has" : " have") + " no settings in its file yet: change one in the game and quit.");
+                if (failed.Count > 0) parts.Add("Couldn't change " + (full ? Few(failed) : Games(failed.Count)) + " (is it open?).");
+                if (done > 0) parts.Add("Changed " + Games(done) + (full ? ": " + Few(said) : "") + ".");
+                if (same > 0) parts.Add(same + " already set.");
+                if (parts.Count == 0) parts.Add("Nothing needed changing.");
+                else if (done > 0 && wait.Count == 0 && empty.Count == 0 && failed.Count == 0) parts.Add("Start a game to see it.");
+                return string.Join(" ", parts.ToArray());
+            };
+            Say(sum(true), sum(false), "Changed " + done + ", to do " + (wait.Count + empty.Count) + ", failed " + failed.Count + ".");
             ShowButtons();
         }
 
@@ -34806,7 +34913,8 @@ namespace MouseSettingsApp
                 if (!GameAdvisor.HasBackup(kv.Value)) continue;
                 try { GameAdvisor.RestoreUnreal(kv.Value); n++; } catch { }
             }
-            note.Text = n == 0 ? "Nothing to put back." : n + " game" + (n == 1 ? "'s" : "s'") + " settings are back the way they were.";
+            try { Store.GameAuto = false; } catch { }   // put back means put back: new games are left alone again
+            note.Text = n == 0 ? "Nothing to put back." : n + " game" + (n == 1 ? "'s" : "s'") + " settings are back the way they were. New games are left alone.";
             ShowButtons();
         }
 
@@ -34814,7 +34922,11 @@ namespace MouseSettingsApp
         {
             string g = Game, path;
             if (g == null || !configs.TryGetValue(g, out path) || !GameAdvisor.HasBackup(path)) return;
-            try { GameAdvisor.RestoreUnreal(path); note.Text = g + "'s settings are back the way they were."; }
+            try
+            {
+                GameAdvisor.RestoreUnreal(path); note.Text = g + "'s settings are back the way they were.";
+                var handled = Store.GameAutoDone; handled.Add(g); Store.GameAutoDone = handled;   // a game you put back isn't set again by itself
+            }
             catch (Exception ex) { note.Text = "Couldn't put it back: " + ex.Message; }
             undo.Enabled = false;
         }
