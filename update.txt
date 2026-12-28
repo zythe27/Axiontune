@@ -1,6 +1,6 @@
-version=2.0.141
-notes=New Optimization switch: AutoPlay when you plug in a drive. Windows can open a pop-up when you plug in a USB drive or disc, even over a game. Turn it off and plugging one in stays quiet. Optimize my PC and Best for games set it too, and Undo puts it back.
-Axiontune.cs=f1e51835423740637df14ca6762d852ba3707866887e8eb7c68c01bfa398c0fb
+version=2.0.142
+notes=The Whole PC check-up now gives one tip at the top when it spots a common gaming slow-down: a laptop running on battery, or a monitor running below the refresh rate it can do.
+Axiontune.cs=e94c0f17794cad742ee118cc05977ba3663f87985106e98fc57fba1dde05be51
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=b1d3e0115fa7d6871a6e54c2457747afe63a1ed984464e175d628051fc103c80
+Axiontune.cs.gz=1a0af9569a160c7fe4e3049e7f99aac98829ce8c7066fc15f9ed364baa6cdf21

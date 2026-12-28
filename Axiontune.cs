@@ -4020,7 +4020,7 @@ namespace MouseSettingsApp
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemStatus m);
         [DllImport("kernel32.dll")] static extern ulong GetTickCount64();
 
-        public class Health { public int MemLoad; public long MemUsed, MemTotal, DiskFree, DiskTotal, Junk; public int JunkFiles, StartupOn; public bool RestartPending; public string Drive = "C:", DiskKind = ""; public TimeSpan Up; }
+        public class Health { public int MemLoad; public long MemUsed, MemTotal, DiskFree, DiskTotal, Junk; public int JunkFiles, StartupOn; public bool RestartPending; public string Drive = "C:", DiskKind = "", Tip = ""; public TimeSpan Up; }
 
         static string Local { get { return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
         static string WinDir { get { return Environment.GetFolderPath(Environment.SpecialFolder.Windows); } }
@@ -4191,6 +4191,41 @@ namespace MouseSettingsApp
             return false;
         }
 
+        // One line for the top of Whole PC: the slow-down most worth fixing first. A laptop on battery power runs games a lot
+        // slower (and Windows may lower the screen's refresh rate on battery by design, so that comes first); then a monitor
+        // set below the top refresh rate it offers at this size. Read only; empty when all is fine or nothing could be read.
+        public static string BatteryTip(bool laptop, bool onBattery)
+        {
+            return laptop && onBattery ? "Tip: your laptop is on battery. Plug it in, games run slower on battery power." : "";
+        }
+
+        public static string MonitorTip(int displays, int number, int hz, int maxHz)
+        {
+            return hz > 0 && maxHz > hz + 1 ? "Tip: " + (displays > 1 ? "display " + number : "your monitor") + " runs at " + hz + " Hz but can do " + maxHz + " Hz. Set it on Monitor > Settings." : "";
+        }
+
+        public static string TopTip()
+        {
+            try
+            {
+                var ps = SystemInformation.PowerStatus;
+                string t = BatteryTip((ps.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0, ps.PowerLineStatus == PowerLineStatus.Offline);
+                if (t.Length > 0) return t;
+            }
+            catch { }
+            try
+            {
+                var all = Displays.All();
+                foreach (var d in all.OrderByDescending(x => x.Screen != null && x.Screen.Primary))
+                {
+                    string t = MonitorTip(all.Count, d.Number, d.Hz, d.MaxHz);
+                    if (t.Length > 0) return t;
+                }
+            }
+            catch { }
+            return "";
+        }
+
         public static Health Check(List<Startup> apps)
         {
             var h = new Health();
@@ -4209,6 +4244,15 @@ namespace MouseSettingsApp
             catch { }
             try { h.Up = TimeSpan.FromMilliseconds(GetTickCount64()); } catch { }
             h.RestartPending = RestartPending();
+            // reading the displays can be slow on some PCs: give it a few seconds, then go on without the tip
+            try
+            {
+                string tip = "";
+                var reader = new System.Threading.Thread(() => { try { tip = TopTip(); } catch { } }) { IsBackground = true };
+                reader.Start();
+                if (reader.Join(4000)) h.Tip = tip;
+            }
+            catch { }
             int files; h.Junk = MeasureJunk(out files); h.JunkFiles = files;
             h.StartupOn = apps == null ? 0 : apps.Count(a => a.On);
             return h;
@@ -24758,10 +24802,17 @@ namespace MouseSettingsApp
                 row(3, "On for: " + (h.Up.TotalDays >= 1 ? (int)h.Up.TotalDays + " day" + ((int)h.Up.TotalDays == 1 ? "" : "s") + ", " : "") + h.Up.Hours + " hour" + (h.Up.Hours == 1 ? "" : "s") + (h.RestartPending ? " - Windows is waiting for a restart to finish updating" : longUp ? " - a restart clears out what has built up" : ""), !longUp && !h.RestartPending);
                 row(4, "Windows settings for games: " + (have - todo.Count) + " of " + have + " set" + (todo.Count > 0 ? " (Optimize my PC sets the rest)" : ""), todo.Count == 0);
                 row(5, "Startup apps: " + h.StartupOn + " start with Windows" + (h.StartupOn > 8 ? " - turn off the ones you don't need below" : ""), h.StartupOn <= 8);
-                bool all = h.MemLoad < 85 && !low && h.Junk < (1L << 20) && !longUp && !h.RestartPending && todo.Count == 0;
-                pcInfo.Text = all ? "Your PC is in good shape ✓" : "A check-up of your whole PC. Optimize my PC cleans junk files and sets Windows up for games.";
+                bool all = h.MemLoad < 85 && !low && h.Junk < (1L << 20) && !longUp && !h.RestartPending && todo.Count == 0 && h.Tip.Length == 0;
+                ShowPcInfo(h, all);
                 FillStartup(apps);
             });
+        }
+
+        // The line under the title: the top tip when there is one, otherwise the summary.
+        void ShowPcInfo(PcTune.Health h, bool all)
+        {
+            pcInfo.Text = h.Tip.Length > 0 ? h.Tip : all ? "Your PC is in good shape ✓" : "A check-up of your whole PC. Optimize my PC cleans junk files and sets Windows up for games.";
+            pcInfo.ForeColor = h.Tip.Length > 0 ? Ui.Text : Ui.Muted;
         }
 
         void FillStartup(List<PcTune.Startup> apps)
@@ -32386,9 +32437,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.141";
+        public const string Version = "2.0.142";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "New Optimization switch: AutoPlay when you plug in a drive. Windows can open a pop-up when you plug in a USB drive or disc, even over a game. Turn it off and plugging one in stays quiet. Optimize my PC and Best for games set it too, and Undo puts it back.";
+        public const string WhatsNew = "The Whole PC check-up now gives one tip at the top when it spots a common gaming slow-down: a laptop running on battery, or a monitor running below the refresh rate it can do.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
