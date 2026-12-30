@@ -12556,7 +12556,7 @@ namespace MouseSettingsApp
         // One text file with every Axiontune setting, to keep or to move to another PC.
         const string BackupHeader = "Axiontune settings backup";
         static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testcopy=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "pendingname=", "setkeys=", "setsent=",
-            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=", "brwdone=", "brwwas-", "dnsold=", "dnsold-", "launchset=", "launchdone=", "launchauto=" };
+            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=", "brwdone=", "brwwas-", "dnsold=", "dnsold-", "launchset=", "launchdone=", "launchauto=", "launchautoea=" };
         static readonly string[] NotBackedUp = { "errors.txt", "network_test.txt", "network_test_stop.txt" };
 
         // The only files a backup can put back. A backup can come from someone else, so it gets no say in anything but settings.
@@ -12834,8 +12834,8 @@ namespace MouseSettingsApp
             get { return new HashSet<string>(Opt("gameautodone").Split('|').Where(x => x.Length > 0), StringComparer.OrdinalIgnoreCase); }
             set { SetOpt("gameautodone", string.Join("|", value.Select(x => x.Replace("|", " ")).ToArray())); }
         }
-        // Steam launch options Axiontune set, to put back: account;app id;what was there;what it set (each part escaped), records joined by |.
-        // launchdone: the Steam app ids already looked at.
+        // Launch options Axiontune set, to put back: account (a Steam account number, or ea:<the EA app's user file>);Steam app id or EA offer id;
+        // what was there;what it set (each part escaped), records joined by |. launchdone: the ids already looked at.
         public static List<string[]> LaunchSet
         {
             get { return Opt("launchset").Split('|').Where(x => x.Length > 0).Select(x => x.Split(';').Select(p => Uri.UnescapeDataString(p)).ToArray()).Where(a => a.Length == 4).ToList(); }
@@ -12843,10 +12843,12 @@ namespace MouseSettingsApp
         }
         // Optimize all games was pressed with launch options in its question: only then are they set by themselves later.
         public static bool LaunchAuto { get { return Opt("launchauto") == "1"; } set { SetOpt("launchauto", value ? "1" : "0"); } }
+        // ...and that question named the EA app: the EA app's file is a different program's, so it has its own yes.
+        public static bool LaunchAutoEa { get { return Opt("launchautoea") == "1"; } set { SetOpt("launchautoea", value ? "1" : "0"); } }
         public static HashSet<string> LaunchDone
         {
             get { return new HashSet<string>(Opt("launchdone").Split('|').Where(x => x.Length > 0)); }
-            set { SetOpt("launchdone", string.Join("|", value.Where(x => Regex.IsMatch(x, "^[0-9]+$")).ToArray())); }
+            set { SetOpt("launchdone", string.Join("|", value.Where(x => Regex.IsMatch(x, @"^([0-9]+|origin\.ofr\.[0-9]+\.[0-9]+)$")).ToArray())); }
         }
         public static int AppMode { get { int v = GetInt("appmode"); return v >= 0 && v <= 2 ? v : 0; } set { SetInt("appmode", value); } }
         public static string AppPicks
@@ -32451,9 +32453,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.149";
+        public const string Version = "2.0.150";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Game settings now sets launch options in Steam by itself for games that have good ones (while Steam is closed), and shows where to paste them in every other launcher.";
+        public const string WhatsNew = "Game settings now sets launch options by itself in Steam and in the EA app (while they are closed), and shows where to paste them in every other launcher.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -34628,7 +34630,8 @@ namespace MouseSettingsApp
             if (from == "Xbox") return l;   // the Xbox app and Microsoft Store have no launch options box
             Action<string, string, bool> add = (o, why, auto) => l.Add(new LaunchOpt { Option = o, Why = why, Auto = auto });
             // the Frame cap row's rule: with G-Sync/FreeSync a little under the refresh rate keeps it inside its range
-            string cap = s.MaxHz > 1 ? "no frame cap (with G-Sync or FreeSync you may prefer +fps_max " + Displays.VrrCap(s.MaxHz) + ": put it in Steam yourself and Axiontune leaves it)" : "no frame cap";
+            string put = from == "EA" ? "the EA app" : from == "Steam" || from == null ? "Steam" : "your launcher";
+            string cap = s.MaxHz > 1 ? "no frame cap (with G-Sync or FreeSync you may prefer +fps_max " + Displays.VrrCap(s.MaxHz) + ": put it in " + put + " yourself and Axiontune leaves it)" : "no frame cap";
             if (g.Contains("counter-strike")) { add("-novid", "skips the Valve intro video", true); add("+fps_max 0", cap, true); }
             else if (Regex.IsMatch(g, @"\bdota 2\b")) add("-novid", "skips the Valve intro video", true);
             else if (g.Contains("apex legends")) add("+fps_max 0", cap, true);
@@ -34689,13 +34692,18 @@ namespace MouseSettingsApp
             if (o.Count == 0) return "\r\nLaunch options\r\n  None researched for this game yet.\r\n";
             var sb = new StringBuilder("\r\nLaunch options\r\n");
             foreach (var x in o) sb.Append("  " + x.Option + ":  " + x.Why + "\r\n");
-            string id = SteamAppId(game);
+            string id = LaunchId(game);
             if (!StoreBuild.On && id != null && o.Any(x => x.Auto))
             {
-                string state = "";
-                try { state = Store.LaunchSet.Any(r => r[1] == id) ? "Axiontune set these in Steam ✓. Put back all undoes it." : Store.GameAuto && Store.LaunchAuto ? "Axiontune sets these in Steam by itself, whenever Steam is closed." : "Optimize all games sets these in Steam by itself (Steam has to be closed)."; } catch { }
+                string at = IsEaId(id) ? "the EA app" : "Steam", state = "";
+                try
+                {
+                    bool yes = Store.GameAuto && Store.LaunchAuto && (!IsEaId(id) || Store.LaunchAutoEa);
+                    state = Store.LaunchSet.Any(r => r[1] == id) ? "Axiontune set these in " + at + " ✓. Put back all undoes it." : yes ? "Axiontune sets these in " + at + " by itself, whenever " + at + " is closed." : "Optimize all games sets these in " + at + " by itself (" + at + " has to be closed).";
+                }
+                catch { }
                 sb.Append("  " + state + " An option you already have there is never changed.\r\n");
-                sb.Append("  To do it yourself, or on another PC: the Copy launch options button copies them. " + WhereText("Steam") + "\r\n");
+                sb.Append("  To do it yourself, or on another PC: the Copy launch options button copies them. " + WhereText(IsEaId(id) ? "EA" : "Steam") + "\r\n");
             }
             else
             {
@@ -34729,18 +34737,26 @@ namespace MouseSettingsApp
             }
             catch { return null; }
         }
-        // game -> Steam app id, for the games that have launch options Axiontune sets itself
-        public static Dictionary<string, string> LaunchTargets(IEnumerable<string> games, Setup s)
+        // game -> Steam app id or EA offer id, for the games that have launch options Axiontune sets itself (ea: false leaves the EA app's games out)
+        public static Dictionary<string, string> LaunchTargets(IEnumerable<string> games, Setup s, bool ea = true)
         {
             var res = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             if (games == null || s == null || StoreBuild.On) return res;   // the Store version leaves other programs' files alone
             foreach (var g in games)
             {
-                string id = SteamAppId(g);
-                if (id != null && LaunchOptions(g, s).Any(o => o.Auto)) res[g] = id;
+                string id = LaunchId(g);
+                if (id != null && (ea || !IsEaId(id)) && LaunchOptions(g, s).Any(o => o.Auto)) res[g] = id;
             }
             return res;
         }
+        static string LaunchId(string game) { string id = SteamAppId(game); if (id == null && LauncherOf(game) == "EA") id = EaOffer(game); return id; }
+        static bool IsSteamId(string id) { return id != null && Regex.IsMatch(id, "^[0-9]+$"); }
+        public static bool IsEaId(string id) { return id != null && Regex.IsMatch(id, @"^origin\.ofr\.[0-9]+\.[0-9]+$"); }
+        // The EA app's offer id of a game that has launch options Axiontune sets (Apex Legends: seen in a real EA app file, next to the game's own log).
+        static string EaOffer(string game) { return game != null && game.ToLowerInvariant().Contains("apex legends") ? "origin.ofr.50.0002694" : null; }
+        static string JoinNames(params string[] n) { return string.Join(" and ", n.Where(x => x != null).ToArray()); }
+        // "Steam", "the EA app" or "Steam and the EA app": the launchers these targets are in
+        public static string LaunchersIn(Dictionary<string, string> t) { return JoinNames(t.Values.Any(IsSteamId) ? "Steam" : null, t.Values.Any(IsEaId) ? "the EA app" : null); }
         public static bool SteamRunning()
         {
             foreach (var n in new[] { "steam", "steamwebhelper" })
@@ -34866,7 +34882,11 @@ namespace MouseSettingsApp
             {
                 var bytes = File.ReadAllBytes(path);
                 bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
-                text = new UTF8Encoding(false).GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0));
+                int from = bom ? 3 : 0;
+                text = new UTF8Encoding(false).GetString(bytes, from, bytes.Length - from);
+                var again = new UTF8Encoding(false).GetBytes(text);   // not plain UTF-8: writing it back would damage it, so it is left alone
+                if (again.Length != bytes.Length - from) { text = null; return false; }
+                for (int i = 0; i < again.Length; i++) if (again[i] != bytes[from + i]) { text = null; return false; }
                 return true;
             }
             catch { return false; }
@@ -34887,9 +34907,16 @@ namespace MouseSettingsApp
             return false;
         }
 
-        public class LaunchRun { public List<string> Set = new List<string>(), Same = new List<string>(), Alone = new List<string>(); public bool SteamOpen, Failed; }
+        public class LaunchRun
+        {
+            public List<string> Set = new List<string>(), Same = new List<string>(), Alone = new List<string>(), Waiting = new List<string>(), SetIn = new List<string>();
+            public bool SteamOpen, EaOpen, Failed, SteamFailed, EaFailed;   // Waiting: games whose launcher is open
+            public string OpenNames { get { return JoinNames(SteamOpen ? "Steam" : null, EaOpen ? "the EA app" : null); } }
+            public string SetNames { get { return string.Join(" and ", SetIn.ToArray()); } }
+        }
+        static readonly char[] LaunchBad = { '"', '\\', '\r', '\n' };
 
-        // Sets the launch options of these games (game -> Steam app id). force: also games looked at before (Optimize all games was pressed).
+        // Sets the launch options of these games (game -> Steam app id or EA offer id). force: also games looked at before (Optimize all games was pressed).
         public static LaunchRun ApplyLaunch(Dictionary<string, string> targets, Setup s, bool force)
         {
             var run = new LaunchRun();
@@ -34899,37 +34926,45 @@ namespace MouseSettingsApp
                 var done = Store.LaunchDone;
                 var todo = targets.Where(kv => force || !done.Contains(kv.Value)).ToList();
                 if (todo.Count == 0) return run;
-                if (SteamRunning()) { run.SteamOpen = true; return run; }
-                string account, path = SteamLocalConfig(out account), text; bool bom;
-                if (path == null) return run;   // Steam isn't set up for this account yet
-                if (!ReadVdf(path, out text, out bom) || Vdf.Parse(text) == null) { run.Failed = true; return run; }
-                string cur = text;
-                var added = new List<string[]>(); var names = new List<string>(); var ids = new List<string>();
-                foreach (var kv in todo)
-                {
-                    string have; bool complex;
-                    if (!GetLaunch(cur, kv.Value, out have, out complex)) { run.Failed = true; continue; }
-                    if (complex) { run.Alone.Add(kv.Key); done.Add(kv.Value); continue; }
-                    string want = MergeLaunch(have, LaunchOptions(kv.Key, s));
-                    if (want == (have ?? "")) { run.Same.Add(kv.Key); done.Add(kv.Value); continue; }
-                    string next = SetLaunch(cur, kv.Value, want);
-                    if (next == null) { run.Failed = true; continue; }
-                    cur = next; added.Add(new[] { account, kv.Value, have ?? "", want }); names.Add(kv.Key); ids.Add(kv.Value);
-                }
-                if (added.Count > 0)
-                {
-                    var expect = added.ToList();
-                    if (WriteVdf(path, cur, bom, again => expect.All(a => { string h; bool c; return GetLaunch(again, a[1], out h, out c) && h == a[3]; })))
-                    {
-                        run.Set.AddRange(names);
-                        foreach (var id in ids) done.Add(id);
-                        Store.LaunchSet = Store.LaunchSet.Concat(added).ToList();
-                    }
-                    else run.Failed = true;
-                }
+                var steam = todo.Where(kv => IsSteamId(kv.Value)).ToList();
+                var ea = todo.Where(kv => IsEaId(kv.Value)).ToList();
+                if (steam.Count > 0) ApplySteam(steam, s, run, done);
+                if (ea.Count > 0) ApplyEa(ea, s, run, done);
                 Store.LaunchDone = done;
             }
             return run;
+        }
+
+        static void ApplySteam(List<KeyValuePair<string, string>> todo, Setup s, LaunchRun run, HashSet<string> done)
+        {
+            if (SteamRunning()) { run.SteamOpen = true; run.Waiting.AddRange(todo.Select(kv => kv.Key)); return; }
+            string account, path = SteamLocalConfig(out account), text; bool bom;
+            if (path == null) return;   // Steam isn't set up for this account yet
+            if (!ReadVdf(path, out text, out bom) || Vdf.Parse(text) == null) { run.Failed = run.SteamFailed = true; return; }
+            string cur = text;
+            var added = new List<string[]>(); var names = new List<string>(); var ids = new List<string>();
+            foreach (var kv in todo)
+            {
+                string have; bool complex;
+                if (!GetLaunch(cur, kv.Value, out have, out complex)) { run.Failed = run.SteamFailed = true; continue; }
+                if (complex) { run.Alone.Add(kv.Key); done.Add(kv.Value); continue; }
+                string want = MergeLaunch(have, LaunchOptions(kv.Key, s));
+                if (want == (have ?? "")) { run.Same.Add(kv.Key); done.Add(kv.Value); continue; }
+                string next = SetLaunch(cur, kv.Value, want);
+                if (next == null) { run.Failed = run.SteamFailed = true; continue; }
+                cur = next; added.Add(new[] { account, kv.Value, have ?? "", want }); names.Add(kv.Key); ids.Add(kv.Value);
+            }
+            if (added.Count > 0)
+            {
+                var expect = added.ToList();
+                if (WriteVdf(path, cur, bom, again => expect.All(a => { string h; bool c; return GetLaunch(again, a[1], out h, out c) && h == a[3]; })))
+                {
+                    run.Set.AddRange(names); run.SetIn.Add("Steam");
+                    foreach (var id in ids) done.Add(id);
+                    Store.LaunchSet = Store.LaunchSet.Concat(added).ToList();
+                }
+                else run.Failed = run.SteamFailed = true;
+            }
         }
 
         // From the tray pass and the page: games not looked at yet, never while a game runs or an app is full screen.
@@ -34940,7 +34975,7 @@ namespace MouseSettingsApp
             try
             {
                 if (GameNet.OpenGame() != null || FullScreenBusy()) return set;
-                var targets = LaunchTargets(games, s);
+                var targets = LaunchTargets(games, s, Store.LaunchAutoEa);
                 var done = Store.LaunchDone;
                 if (!targets.Any(kv => !done.Contains(kv.Value))) return set;
                 set = ApplyLaunch(targets, s, false).Set;
@@ -34949,38 +34984,190 @@ namespace MouseSettingsApp
             return set;
         }
 
-        // Puts back what was there before. Returns how many; steamOpen: Steam is running, nothing was touched (the records stay).
-        public static int RestoreLaunch(out bool steamOpen)
+        // Puts back what was there before. Returns how many. open: the launchers that are running ("Steam", "the EA app"): nothing was touched there and the
+        // records stay. where: the launchers something was put back in.
+        public static int RestoreLaunch(out string open, out string where)
         {
-            steamOpen = false;
+            open = null; where = null;
             if (StoreBuild.On) return 0;
             lock (launchLock)
             {
                 var recs = Store.LaunchSet;
                 if (recs.Count == 0) { Store.LaunchDone = new HashSet<string>(); return 0; }
-                if (SteamRunning()) { steamOpen = true; return 0; }
-                string account, path = SteamLocalConfig(out account), text; bool bom;
-                if (path == null || !ReadVdf(path, out text, out bom) || Vdf.Parse(text) == null) return 0;
-                int n = 0; string cur = text; var keep = new List<string[]>(); var back = new List<string[]>();
-                for (int i = recs.Count - 1; i >= 0; i--)
+                // a record that is neither a Steam account's nor an EA app user file's is not ours: it is dropped
+                var steam = recs.Where(r => Regex.IsMatch(r[0], "^[0-9]+$")).ToList();
+                var ea = recs.Where(r => Regex.IsMatch(r[0], @"^ea:user_[0-9]+\.ini$")).ToList();
+                var keep = new List<string[]>(); var opens = new List<string>(); var wheres = new List<string>(); int total = 0;
+                if (steam.Count > 0)
                 {
-                    var r = recs[i];
-                    if (r[0] != account) { keep.Insert(0, r); continue; }   // another Steam account's: its turn when that account used Steam last
-                    // the records come from the options file: only plain values go back into Steam's file
-                    if (!Regex.IsMatch(r[1], "^[0-9]+$") || r[2].IndexOfAny(new[] { '"', '\\', '\r', '\n' }) >= 0 || r[3].IndexOfAny(new[] { '"', '\\', '\r', '\n' }) >= 0) continue;
+                    int n = SteamRunning() ? -2 : RestoreSteam(steam, keep);
+                    if (n == -2) opens.Add("Steam");
+                    if (n < 0) keep.AddRange(steam); else if (n > 0) { total += n; wheres.Add("Steam"); }
+                }
+                if (ea.Count > 0)
+                {
+                    if (EaRunning()) { opens.Add("the EA app"); keep.AddRange(ea); }
+                    else { int n = RestoreEa(ea, keep); if (n > 0) { total += n; wheres.Add("the EA app"); } }
+                }
+                Store.LaunchSet = keep;
+                if (opens.Count == 0 || total > 0) Store.LaunchDone = new HashSet<string>();
+                open = opens.Count == 0 ? null : string.Join(" and ", opens.ToArray());
+                where = wheres.Count == 0 ? null : string.Join(" and ", wheres.ToArray());
+                return total;
+            }
+        }
+
+        // -1: Steam's file can't be used now, the records stay
+        static int RestoreSteam(List<string[]> recs, List<string[]> keep)
+        {
+            string account, path = SteamLocalConfig(out account), text; bool bom;
+            if (path == null || !ReadVdf(path, out text, out bom) || Vdf.Parse(text) == null) return -1;
+            int n = 0; string cur = text; var kept = new List<string[]>(); var back = new List<string[]>();
+            for (int i = recs.Count - 1; i >= 0; i--)
+            {
+                var r = recs[i];
+                if (r[0] != account) { kept.Insert(0, r); continue; }   // another Steam account's: its turn when that account used Steam last
+                // the records come from the options file: only plain values go back into Steam's file
+                if (!IsSteamId(r[1]) || r[2].IndexOfAny(LaunchBad) >= 0 || r[3].IndexOfAny(LaunchBad) >= 0) continue;
+                string have; bool complex;
+                // only while it still says what Axiontune set: a value the person changed since is theirs
+                if (GetLaunch(cur, r[1], out have, out complex) && have == r[3])
+                {
+                    string next = SetLaunch(cur, r[1], r[2]);
+                    if (next != null) { cur = next; n++; back.Add(r); }
+                }
+            }
+            if (n > 0 && !WriteVdf(path, cur, bom, again => back.All(r => { string h; bool c; return GetLaunch(again, r[1], out h, out c) && h != r[3]; }))) return -1;
+            keep.AddRange(kept);
+            return n;
+        }
+
+        // ---- EA app launch options, set by Axiontune. The EA app keeps one line per game in %LOCALAPPDATA%\Electronic Arts\EA Desktop\user_<id>.ini
+        // ("user.gamecommandline.<offer id>=<options>", seen in a real file) and writes that file itself, so a change made while it runs is lost: this only
+        // writes while the EA app is closed. Same care as with Steam: one line changes, a copy of the file is kept, the result is read back, what was
+        // there is remembered for Put back all, and an option the person already has is never changed.
+        public static bool EaRunning()
+        {
+            try { var ps = Process.GetProcessesByName("EADesktop"); bool any = ps.Length > 0; foreach (var p in ps) p.Dispose(); return any; } catch { return false; }
+        }
+        static string EaDir() { return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Electronic Arts"), "EA Desktop"); }
+        // the user file of the account that used the EA app last (the newest one)
+        static string EaUserIni()
+        {
+            string best = null; DateTime bt = DateTime.MinValue;
+            try
+            {
+                string dir = EaDir();
+                if (!Directory.Exists(dir)) return null;
+                foreach (var f in Directory.GetFiles(dir, "user_*.ini"))
+                    if (Regex.IsMatch(Path.GetFileName(f), @"^user_[0-9]+\.ini$") && File.GetLastWriteTimeUtc(f) > bt) { best = f; bt = File.GetLastWriteTimeUtc(f); }
+            }
+            catch { }
+            return best;
+        }
+        class EaLine { public int Start, ValStart, ValEnd, End; }
+        static string EaKey(string offer) { return "user.gamecommandline." + offer; }
+        static EaLine EaFind(string text, string key)
+        {
+            int i = 0;
+            while (i < text.Length)
+            {
+                int nl = text.IndexOf('\n', i), next = nl < 0 ? text.Length : nl + 1, end = nl < 0 ? text.Length : nl;
+                if (end > i && text[end - 1] == '\r') end--;
+                if (end - i > key.Length && text[i + key.Length] == '=' && string.Compare(text, i, key, 0, key.Length, StringComparison.OrdinalIgnoreCase) == 0)
+                    return new EaLine { Start = i, ValStart = i + key.Length + 1, ValEnd = end, End = next };
+                i = next;
+            }
+            return null;
+        }
+        // What launch options an offer has now. false: this doesn't look like the EA app's user file (nothing is touched). have is null when it has none;
+        // complex: the text has quotes or backslashes, which are left alone.
+        static bool GetEaLaunch(string text, string offer, out string have, out bool complex)
+        {
+            have = null; complex = false;
+            if (text == null || !Regex.IsMatch(text, @"^user\.[a-z]+=", RegexOptions.Multiline)) return false;
+            var ln = EaFind(text, EaKey(offer));
+            if (ln != null)
+            {
+                have = text.Substring(ln.ValStart, ln.ValEnd - ln.ValStart);
+                complex = have.IndexOfAny(new[] { '"', '\\' }) >= 0;
+            }
+            return true;
+        }
+        // The text with that offer's launch options set (an empty value takes the line out). null when it doesn't read back right.
+        static string SetEaLaunch(string text, string offer, string value)
+        {
+            if (value != null && value.IndexOfAny(new[] { '\r', '\n' }) >= 0) return null;
+            string key = EaKey(offer), res;
+            var ln = EaFind(text, key);
+            if (string.IsNullOrEmpty(value)) res = ln == null ? text : text.Substring(0, ln.Start) + text.Substring(ln.End);
+            else if (ln != null) res = text.Substring(0, ln.ValStart) + value + text.Substring(ln.ValEnd);
+            else
+            {
+                string nl = text.Contains("\r\n") ? "\r\n" : "\n";
+                res = text + (text.Length == 0 || text.EndsWith("\n") ? "" : nl) + key + "=" + value + nl;
+            }
+            string have; bool complex;
+            return GetEaLaunch(res, offer, out have, out complex) && (have ?? "") == (value ?? "") ? res : null;
+        }
+
+        static void ApplyEa(List<KeyValuePair<string, string>> todo, Setup s, LaunchRun run, HashSet<string> done)
+        {
+            if (EaRunning()) { run.EaOpen = true; run.Waiting.AddRange(todo.Select(kv => kv.Key)); return; }
+            string path = EaUserIni(), text; bool bom;
+            if (path == null) return;   // the EA app isn't set up for this account yet
+            if (!ReadVdf(path, out text, out bom)) { run.Failed = run.EaFailed = true; return; }
+            string cur = text, account = "ea:" + Path.GetFileName(path);
+            var added = new List<string[]>(); var names = new List<string>(); var ids = new List<string>();
+            foreach (var kv in todo)
+            {
+                string have; bool complex;
+                if (!GetEaLaunch(cur, kv.Value, out have, out complex)) { run.Failed = run.EaFailed = true; continue; }
+                if (complex) { run.Alone.Add(kv.Key); done.Add(kv.Value); continue; }
+                string want = MergeLaunch(have, LaunchOptions(kv.Key, s));
+                if (want == (have ?? "")) { run.Same.Add(kv.Key); done.Add(kv.Value); continue; }
+                string next = SetEaLaunch(cur, kv.Value, want);
+                if (next == null) { run.Failed = run.EaFailed = true; continue; }
+                cur = next; added.Add(new[] { account, kv.Value, have ?? "", want }); names.Add(kv.Key); ids.Add(kv.Value);
+            }
+            if (added.Count > 0)
+            {
+                var expect = added.ToList();
+                if (WriteVdf(path, cur, bom, again => expect.All(a => { string h; bool c; return GetEaLaunch(again, a[1], out h, out c) && h == a[3]; })))
+                {
+                    run.Set.AddRange(names); run.SetIn.Add("the EA app");
+                    foreach (var id in ids) done.Add(id);
+                    Store.LaunchSet = Store.LaunchSet.Concat(added).ToList();
+                }
+                else run.Failed = run.EaFailed = true;
+            }
+        }
+
+        // Puts back what was there before in the EA app's files; records of a file that can't be used now stay.
+        static int RestoreEa(List<string[]> recs, List<string[]> keep)
+        {
+            int n = 0;
+            foreach (var grp in recs.GroupBy(r => r[0]))
+            {
+                string path = Path.Combine(EaDir(), grp.Key.Substring(3)), text; bool bom;
+                if (!File.Exists(path) || !ReadVdf(path, out text, out bom)) { keep.AddRange(grp); continue; }
+                string cur = text; var back = new List<string[]>();
+                foreach (var r in grp.Reverse())
+                {
+                    if (!IsEaId(r[1]) || r[2].IndexOfAny(LaunchBad) >= 0 || r[3].IndexOfAny(LaunchBad) >= 0) continue;   // not ours: dropped
                     string have; bool complex;
                     // only while it still says what Axiontune set: a value the person changed since is theirs
-                    if (GetLaunch(cur, r[1], out have, out complex) && have == r[3])
+                    if (GetEaLaunch(cur, r[1], out have, out complex) && have == r[3])
                     {
-                        string next = SetLaunch(cur, r[1], r[2]);
-                        if (next != null) { cur = next; n++; back.Add(r); }
+                        string next = SetEaLaunch(cur, r[1], r[2]);
+                        if (next != null) { cur = next; back.Add(r); }
                     }
                 }
-                if (n > 0 && !WriteVdf(path, cur, bom, again => back.All(r => { string h; bool c; return GetLaunch(again, r[1], out h, out c) && h != r[3]; }))) return 0;
-                Store.LaunchSet = keep;
-                Store.LaunchDone = new HashSet<string>();
-                return n;
+                if (back.Count == 0) continue;
+                if (WriteVdf(path, cur, bom, again => back.All(r => { string h; bool c; return GetEaLaunch(again, r[1], out h, out c) && (h ?? "") == r[2]; }))) n += back.Count;
+                else keep.AddRange(grp);
             }
+            return n;
         }
 
         // The few things launch options need from Steam's text files: "key" "value" pairs and "key" { ... } blocks.
@@ -35246,6 +35433,7 @@ namespace MouseSettingsApp
             if (embedded && s != null && list != null) setup.Text = SetupLine(list.Names.Count);
             if (auto != null && auto.Count > 0) Say("Set " + Few(auto) + " for your PC by itself. Put back all undoes it.", "Set " + Games(auto.Count) + " for your PC by itself. Put back all undoes it.");
             else if (gained.Count > 0) Say("Found settings for " + Few(gained) + ": Axiontune can set " + (gained.Count == 1 ? "it" : "them") + " now.", "Found settings for " + Games(gained.Count) + ": Axiontune can set " + (gained.Count == 1 ? "it" : "them") + " now.");
+            if (auto != null && auto.Count > 0) ShowAdvice();   // the tips box says what was set
             ShowButtons();
         }
 
@@ -35395,7 +35583,8 @@ namespace MouseSettingsApp
         {
             if (s == null) return;
             var all = list != null ? list.Names : configs.Keys.ToList();
-            var launch = GameAdvisor.LaunchTargets(all, s);   // Steam games with launch options Axiontune sets itself
+            var launch = GameAdvisor.LaunchTargets(all, s);   // Steam and EA app games with launch options Axiontune sets itself
+            string lw = GameAdvisor.LaunchersIn(launch); bool two = lw.Contains(" and ");
             apply.Enabled = configs.Count > 0 || waiting.Count > 0 || launch.Count > 0;
             var can = all.Where(g => configs.ContainsKey(g)).ToList();
             var wait = all.Where(g => waiting.Contains(g)).ToList();
@@ -35409,7 +35598,7 @@ namespace MouseSettingsApp
             string names = string.Join(", ", can.Take(6).ToArray()) + (can.Count > 6 ? " and " + (can.Count - 6) + " more" : "");
             string lnames = string.Join(", ", launch.Keys.Take(6).ToArray()) + (launch.Count > 6 ? " and " + (launch.Count - 6) + " more" : "");
             string ask = (can.Count > 0 ? "Set the graphics of " + can.Count + " game" + (can.Count == 1 ? "" : "s") + " for this PC?\n\n" + names + "\n\n" : "")
-                + (launch.Count > 0 ? (can.Count > 0 ? "Also set launch options in Steam for:\n" : "Set launch options in Steam for:\n") + lnames + "\n(Steam has to be closed: if it is open, Axiontune does it once you close it. An option you already have there is never changed.)\n\n" : "")
+                + (launch.Count > 0 ? (can.Count > 0 ? "Also set launch options in " + lw + " for:\n" : "Set launch options in " + lw + " for:\n") + lnames + "\n(This needs " + lw + " to be closed, tray icon too: if " + (two ? "they are" : "it is") + " open, Axiontune does it once you close " + (two ? "them" : "it") + ". An option you already have there is never changed.)\n\n" : "")
                 + "Close your games first. Axiontune keeps a copy of each settings file, so Put back all undoes it.\n\nGames you add later are set the same way by themselves, until you press Put back all.";
             if (MessageBox.Show(TopLevelControl, ask, "Axiontune", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             int done = 0, changed = 0, same = 0;
@@ -35427,7 +35616,7 @@ namespace MouseSettingsApp
                 catch { failed.Add(g); }
             }
             GameAdvisor.LaunchRun lr = null;
-            if (launch.Count > 0) { try { lr = GameAdvisor.ApplyLaunch(launch, s, true); Store.LaunchAuto = true; } catch { } }
+            if (launch.Count > 0) { try { lr = GameAdvisor.ApplyLaunch(launch, s, true); Store.LaunchAuto = true; if (launch.Values.Any(GameAdvisor.IsEaId)) Store.LaunchAutoEa = true; } catch { } }
             try
             {
                 // these are handled now: new games are set by themselves from here on
@@ -35448,17 +35637,18 @@ namespace MouseSettingsApp
                 if (same > 0) parts.Add(same + " already set.");
                 if (lr != null)
                 {
-                    if (lr.SteamOpen) parts.Add("Close Steam: " + (full ? Few(launch.Keys.ToList()) : Games(launch.Count)) + " get launch options once it is closed.");
-                    if (lr.Set.Count > 0) parts.Add("Launch options set in Steam for " + (full ? Few(lr.Set) : Games(lr.Set.Count)) + ".");
+                    if (lr.Waiting.Count > 0) parts.Add(full ? "Close " + lr.OpenNames + ": " + Few(lr.Waiting) + (lr.Waiting.Count == 1 ? " gets" : " get") + " launch options once " + (lr.SteamOpen && lr.EaOpen ? "they are" : "it is") + " closed." : "Close " + lr.OpenNames + " for " + Games(lr.Waiting.Count) + ".");
+                    if (lr.Set.Count > 0) parts.Add("Launch options set in " + lr.SetNames + " for " + (full ? Few(lr.Set) : Games(lr.Set.Count)) + ".");
                     if (lr.Same.Count > 0) parts.Add(lr.Same.Count + " already had them.");
                     if (lr.Alone.Count > 0) parts.Add((full ? Few(lr.Alone) : Games(lr.Alone.Count)) + (lr.Alone.Count == 1 ? " keeps its" : " keep their") + " own launch options.");
-                    if (lr.Failed) parts.Add("Couldn't change Steam's file.");
+                    if (lr.SteamFailed) parts.Add("Couldn't change Steam's file.");
+                    if (lr.EaFailed) parts.Add("Couldn't change the EA app's file.");
                 }
                 if (parts.Count == 0) parts.Add("Nothing needed changing.");
                 else if (done > 0 && wait.Count == 0 && empty.Count == 0 && failed.Count == 0) parts.Add("Start a game to see it.");
                 return string.Join(" ", parts.ToArray());
             };
-            Say(sum(true), sum(false), "Changed " + (done + (lr != null ? lr.Set.Count : 0)) + ", to do " + (wait.Count + empty.Count + (lr != null && lr.SteamOpen ? 1 : 0)) + ", failed " + failed.Count + ".");
+            Say(sum(true), sum(false), "Changed " + (done + (lr != null ? lr.Set.Count : 0)) + ", to do " + (wait.Count + empty.Count + (lr != null && lr.Waiting.Count > 0 ? 1 : 0)) + ", failed " + failed.Count + ".");
             ShowAdvice();
             ShowButtons();
         }
@@ -35472,15 +35662,15 @@ namespace MouseSettingsApp
                 try { GameAdvisor.RestoreUnreal(kv.Value); n++; } catch { }
             }
             try { Store.GameAuto = false; } catch { }   // put back means put back: new games are left alone again
-            bool steamOpen = false; int ln = 0;
-            try { Store.LaunchAuto = false; } catch { }
-            try { ln = GameAdvisor.RestoreLaunch(out steamOpen); } catch { }
+            string open = null, where = null; int ln = 0;
+            try { Store.LaunchAuto = false; Store.LaunchAutoEa = false; } catch { }
+            try { ln = GameAdvisor.RestoreLaunch(out open, out where); } catch { }
             var back = new List<string>();
             if (n > 0) back.Add(n + " game" + (n == 1 ? "" : "s"));
-            if (ln > 0) back.Add(ln + " launch option" + (ln == 1 ? "" : "s") + " in Steam");
+            if (ln > 0) back.Add(ln + " launch option" + (ln == 1 ? "" : "s") + " in " + where);
             string backText = "Put back: " + string.Join(" and ", back.ToArray()) + ".";
-            if (back.Count == 0) Say(steamOpen ? "Close Steam, then press Put back all again to put its launch options back." : "Nothing to put back.");
-            else Say(backText + (steamOpen ? " Close Steam and press again for the rest." : " New games are left alone."), backText);
+            if (back.Count == 0) Say(open != null ? "Close " + open + ", then press Put back all again to put " + (open.Contains(" and ") ? "their" : "its") + " launch options back." : "Nothing to put back.");
+            else Say(backText + (open != null ? " Close " + open + " and press again for the rest." : " New games are left alone."), backText);
             ShowAdvice();
             ShowButtons();
         }
