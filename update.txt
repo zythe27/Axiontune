@@ -1,6 +1,6 @@
-version=2.0.142
-notes=The Whole PC check-up now gives one tip at the top when it spots a common gaming slow-down: a laptop running on battery, or a monitor running below the refresh rate it can do.
-Axiontune.cs=e94c0f17794cad742ee118cc05977ba3663f87985106e98fc57fba1dde05be51
+version=2.0.149
+notes=Game settings now sets launch options in Steam by itself for games that have good ones (while Steam is closed), and shows where to paste them in every other launcher.
+Axiontune.cs=b590bcfc26880e330f0a5337776e34624f516b5f6315065a895c4aa132a04a58
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=1a0af9569a160c7fe4e3049e7f99aac98829ce8c7066fc15f9ed364baa6cdf21
+Axiontune.cs.gz=4bf350d2546e4df638fb0b158f8545bd0417c62b376ec7d221098490685f4b77
