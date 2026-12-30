@@ -1,6 +1,6 @@
-version=2.0.150
-notes=Game settings now sets launch options by itself in Steam and in the EA app (Apex Legends), while they are closed, and shows where to paste them in every other launcher.
-Axiontune.cs=84dce9f51d7e90875cab741c5e0cc374e491c4e1ed72652199b8e631770c7dab
+version=2.0.152
+notes=New Find problems tab (under Your PC): it checks your PC for what holds games back, like a full drive, junk files, a slow monitor setting, a missing paging file or a failing drive, and fixes what it can in one click.
+Axiontune.cs=8b3957fa84c1b057709351ca8626f79495a163a0719c3689ec5af60072458f3b
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=6cb51f63ebfbe45d6c21de9439be664ed4f40c350b68e7ce4a2b907dc4d66c36
+Axiontune.cs.gz=d56b72c09c23b160800c24576165a9a378a4dd28fe031221e0ecd32ed2262042

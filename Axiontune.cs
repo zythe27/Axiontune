@@ -11627,6 +11627,344 @@ namespace MouseSettingsApp
 
     // ------------------------------------------------------------------ Saving to disk
     // BIOS card on Your PC: reads the board and BIOS (never changes or flashes anything) and says how old the BIOS is.
+    // Find problems tab: looks for what holds games back (a full drive, junk, a monitor below its top Hz, a paging file that is
+    // off, a failing drive, crashes...). Scanning only reads. Each Fix button does one thing the person clicked.
+    static class ProblemFinder
+    {
+        public class Finding
+        {
+            public string Key, Title, Detail, FixText, HandText;
+            public int Level;            // 0 fine, 1 heads-up, 2 problem, 3 serious
+            public bool Auto, InAll;     // a Fix button can do it here; "Fix all" includes it
+            public object Data;          // what the fix needs (the settings to set, the junk size)
+        }
+        public class Scanned { public List<Finding> Found = new List<Finding>(), Fine = new List<Finding>(); public List<string> Skipped = new List<string>(); }
+
+        static Finding Fine(string key, string name) { return new Finding { Key = key, Title = name }; }
+        static void Add(List<Finding> l, Finding f) { if (f != null) l.Add(f); }
+        static string And(List<string> n) { return n.Count == 1 ? n[0] : n.Count == 2 ? n[0] + " and " + n[1] : string.Join(", ", n.Take(n.Count - 1).ToArray()) + " and " + n[n.Count - 1]; }
+        static string Few(List<string> n, int show) { return n.Count <= show ? And(n) : string.Join(", ", n.Take(show).ToArray()) + " and " + (n.Count - show) + " more"; }
+
+        // ---- the rules: plain numbers in, one finding out (null = couldn't tell)
+        public static Finding DiskRule(long free, long total, string drive)
+        {
+            if (total <= 0) return null;
+            long gb = 1L << 30;
+            if (!(free < 15 * gb || (free * 10 < total && free < 50 * gb))) return Fine("disk", "Drive space");
+            return new Finding { Key = "disk", Level = free < 5 * gb ? 3 : 2, Title = "Drive " + drive + " is almost full", HandText = "Open storage",
+                Detail = "Only " + PcTune.Size(free) + " free of " + PcTune.Size(total) + ". Games and Windows updates need room, and a full drive makes games stutter." };
+        }
+
+        public static Finding HddRule(string kind)
+        {
+            if (kind == "SSD") return Fine("hdd", "Drive type");
+            if (kind != "HDD") return null;
+            return new Finding { Key = "hdd", Level = 1, Title = "Windows is on a hard drive", Detail = "Games and Windows load much faster from an SSD. If you have one, install your games on it." };
+        }
+
+        public static Finding JunkRule(long bytes)
+        {
+            if (bytes < (300L << 20)) return Fine("junk", "Junk files");
+            return new Finding { Key = "junk", Level = 2, Auto = true, InAll = true, FixText = "Clean junk", Data = bytes, Title = PcTune.Size(bytes) + " of junk files",
+                Detail = "Old temp files, crash reports and browser caches. Windows and your programs rebuild whatever they still need." };
+        }
+
+        public static Finding SettingsRule(List<WinOpt.Item> todo)
+        {
+            if (todo.Count == 0) return Fine("settings", "Windows settings");
+            var names = todo.Select(i => i.Name).ToList();
+            return new Finding { Key = "settings", Level = 2, Auto = true, InAll = true, FixText = "Set them", Data = todo,
+                Title = names.Count + (names.Count == 1 ? " Windows setting" : " Windows settings") + " can be better for games",
+                Detail = Few(names, 3) + ". Undo puts them back, on the Optimization tab." };
+        }
+
+        // shown: { display number, Hz now, top Hz } for each display below its top rate; displays = how many there are
+        public static Finding HzRule(List<int[]> shown, int displays)
+        {
+            if (shown.Count == 0) return Fine("hz", "Monitor refresh rate");
+            var a = shown[0];
+            string one = (displays > 1 ? "Display " + a[0] : "Your monitor") + " runs at " + a[1] + " Hz, but can do " + a[2] + " Hz";
+            string title = shown.Count == 1 ? one : shown.Count + " monitors run below their top refresh rate";
+            string detail = "A faster refresh rate makes games smoother and cuts delay. You get 15 seconds to keep it or go back.";
+            if (shown.Count > 1) detail = string.Join(", ", shown.Select(s => "display " + s[0] + " runs at " + s[1] + " Hz (top " + s[2] + ")").ToArray()) + ". " + detail;
+            return new Finding { Key = "hz", Level = 2, Auto = true, InAll = true, FixText = shown.Count == 1 ? "Set " + a[2] + " Hz" : "Set top Hz", Title = title, Detail = detail };
+        }
+
+        // extra: bytes Windows has for memory beyond the RAM itself; null = couldn't read
+        public static Finding PagingRule(long? extra, bool canFix)
+        {
+            if (extra == null) return null;
+            if (extra.Value >= (256L << 20)) return Fine("paging", "Paging file");
+            return new Finding { Key = "paging", Level = 2, Auto = canFix, InAll = canFix, FixText = "Fix it", HandText = canFix ? null : "Open the setting", Title = "Windows' paging file is off or tiny",
+                Detail = "Some games crash or won't start when memory runs out. Letting Windows manage it fixes that" + (canFix ? " (it takes a restart)." : ": in Performance Options > Advanced > Virtual memory, tick Automatically manage.") };
+        }
+
+        public static Finding RestartRule(bool pending, TimeSpan up, bool canRestart)
+        {
+            string hand = canRestart ? "Restart now" : null;
+            if (pending) return new Finding { Key = "restart", Level = 2, HandText = hand, Title = "Windows is waiting for a restart", Detail = "An update isn't finished until you restart. Until then Windows can run slower and games can act up." };
+            if (up.TotalDays >= 7) return new Finding { Key = "restart", Level = 1, HandText = hand, Title = "Your PC has been on for " + (int)up.TotalDays + " days", Detail = "A restart clears memory leaks and half-finished updates." };
+            return Fine("restart", "Restart status");
+        }
+
+        public static Finding BatteryRule(bool laptop, bool onBattery)
+        {
+            if (!laptop) return null;
+            if (!onBattery) return Fine("battery", "Power");
+            return new Finding { Key = "battery", Level = 1, Title = "Your laptop is running on battery", Detail = "Windows slows the processor and the screen on battery. Plug it in before you play." };
+        }
+
+        public static List<Finding> CrashRules(int unexpected, int gpu)
+        {
+            var l = new List<Finding>();
+            if (unexpected > 0) l.Add(new Finding { Key = "crash", Level = unexpected >= 3 ? 3 : 2, HandText = "Driver page",
+                Title = "Windows shut down without warning " + (unexpected == 1 ? "once" : unexpected + " times") + " in 14 days",
+                Detail = "That is a blue screen or a power loss. Usual causes: overheating, an old graphics driver, faulty memory or a weak power supply. Update the graphics driver first." });
+            if (gpu > 0) l.Add(new Finding { Key = "gpucrash", Level = 2, HandText = "Driver page",
+                Title = "The graphics driver crashed " + (gpu == 1 ? "once" : gpu + " times") + " this week",
+                Detail = "Games may freeze or close. Update the graphics driver, and turn off any overclock to test." });
+            if (l.Count == 0) l.Add(Fine("crash", "Crash history"));
+            return l;
+        }
+
+        public static Finding DriveHealthRule(List<string> bad)
+        {
+            if (bad == null) return null;
+            if (bad.Count == 0) return Fine("health", "Drive health");
+            return new Finding { Key = "health", Level = 3, Title = bad.Count == 1 ? "Your drive is failing" : bad.Count + " drives are failing",
+                Detail = Few(bad, 2) + " reports it is about to fail. Back up your files now, then replace the drive." };
+        }
+
+        public static Finding DeviceRule(List<string> names, bool display)
+        {
+            if (names == null) return null;
+            if (names.Count == 0) return Fine("devices", "Devices");
+            return new Finding { Key = "devices", Level = display ? 3 : 1, HandText = "Device Manager", Title = names.Count == 1 ? "A device has a problem" : names.Count + " devices have a problem",
+                Detail = Few(names, 3) + ". Device Manager shows them with a yellow mark. They usually need a driver." };
+        }
+
+        public static Finding GpuDriverRule(bool? basicOnly)
+        {
+            if (basicOnly == null) return null;
+            if (!basicOnly.Value) return Fine("gpudriver", "Graphics driver");
+            return new Finding { Key = "gpudriver", Level = 3, HandText = "Driver page", Title = "Your graphics card has no driver",
+                Detail = "Windows is using its basic display driver, so games run very slowly. Install the driver from NVIDIA, AMD or Intel." };
+        }
+
+        public static Finding MemoryRule(MemSpeed.Result r)
+        {
+            if (r == null || r.Sticks == 0 || r.Running <= 0) return null;
+            bool single = r.Sticks == 1, slow = !r.AtMax || r.Maybe;
+            if (!single && !slow) return Fine("memory", "Memory speed");
+            string tech = r.Type == "DDR5" ? "EXPO or XMP" : "XMP (or DOCP / EXPO)";
+            string d = "";
+            if (slow) d = r.Maybe ? "It runs at the standard " + r.Running + " MT/s. If your kit is sold as faster, turn on " + tech + " in the BIOS." : "It runs at " + r.Running + " of " + r.Rated + " MT/s. Turn on " + tech + " in the BIOS.";
+            if (single) d += (d.Length > 0 ? " " : "") + "One stick means single channel: a second matching stick doubles the memory speed.";
+            return new Finding { Key = "memory", Level = 1, HandText = "Show details", Title = single && slow ? "Memory is slow and single channel" : single ? "Memory is single channel" : "Memory runs below its rated speed", Detail = d };
+        }
+
+        public static Finding ReadyRule(GameReady.Result r)
+        {
+            if (r == null || (r.SecureBoot == -1 && r.Tpm == -1)) return null;
+            bool sb = r.SecureBoot == 0 || r.SecureBoot == -2, tpm = r.Tpm == 0 || r.Tpm == 1;
+            if (!sb && !tpm) return Fine("ready", "Secure Boot and TPM");
+            var parts = new List<string>();
+            if (sb) parts.Add(r.SecureBoot == -2 ? "this PC starts in old BIOS mode, so Secure Boot is off" : "Secure Boot is off");
+            if (tpm) parts.Add(r.Tpm == 0 ? "no TPM 2.0 was found" : "the TPM is only version 1.2");
+            var games = GameReady.Games.Where(g => !GameReady.Ok(r, g)).Select(g => g.Name).ToList();
+            string t = And(parts); t = char.ToUpperInvariant(t[0]) + t.Substring(1) + ".";
+            return new Finding { Key = "ready", Level = 1, HandText = "Show how", Title = "Some online games won't start",
+                Detail = t + (games.Count > 0 ? " " + Few(games, 4) + " need it." : "") + " The Your PC tab shows how to turn it on." };
+        }
+
+        public static Finding StartupRule(int n)
+        {
+            if (n <= 8) return Fine("startup", "Startup apps");
+            return new Finding { Key = "startup", Level = 1, HandText = "Choose apps", Title = n + " apps start with Windows", Detail = "Each one slows startup and takes memory while you play. Turn off the ones you don't need." };
+        }
+
+        public static Finding RamRule(int load)
+        {
+            if (load < 90) return Fine("ram", "Memory in use");
+            return new Finding { Key = "ram", Level = 1, Title = "Memory is " + load + "% full", Detail = "A full memory makes games stutter. Close apps you aren't using, like extra browser tabs." };
+        }
+
+        public static bool IsVirtualGpu(string name)
+        {
+            string n = (name ?? "").ToLowerInvariant();
+            foreach (var w in new[] { "basic", "remote", "virtual", "parsec", "meta ", "indirect", "vmware", "hyper-v", "citrix", "mirage", "displaylink" }) if (n.Contains(w)) return true;
+            return false;
+        }
+        public static bool? BasicOnly(List<string> names)
+        {
+            if (names == null || names.Count == 0) return null;
+            return names.Any(n => (n ?? "").ToLowerInvariant().Contains("basic display")) && !names.Any(n => !IsVirtualGpu(n));
+        }
+
+        // ---- readers
+        [StructLayout(LayoutKind.Sequential)]
+        struct PerfInfo { public uint Size; public UIntPtr CommitTotal, CommitLimit, CommitPeak, PhysicalTotal, PhysicalAvailable, SystemCache, KernelTotal, KernelPaged, KernelNonpaged, PageSize; public uint HandleCount, ProcessCount, ThreadCount; }
+        [DllImport("kernel32.dll", EntryPoint = "K32GetPerformanceInfo")] static extern bool ReadPerf(ref PerfInfo info, uint size);
+
+        // How much memory room Windows has beyond the RAM itself (the paging file), in bytes; null when it can't be read.
+        public static long? PagingBytes()
+        {
+            try
+            {
+                var p = new PerfInfo(); p.Size = (uint)Marshal.SizeOf(typeof(PerfInfo));
+                if (!ReadPerf(ref p, p.Size)) return null;
+                ulong page = p.PageSize.ToUInt64(), limit = p.CommitLimit.ToUInt64(), phys = p.PhysicalTotal.ToUInt64();
+                if (page == 0 || limit == 0 || phys == 0) return null;
+                return (long)(limit * page) - (long)(phys * page);
+            }
+            catch { return null; }
+        }
+
+        // Windows' own event log, newest first: shutdowns with no warning (14 days) and display driver trouble (7 days).
+        public static void ReadCrashes(out int unexpected, out int gpu)
+        {
+            unexpected = 0; gpu = 0; int shown = 0, vendor = 0;   // one driver crash can log both a Display line and a vendor line: take the larger count, not the sum
+            var started = DateTime.Now; var cut14 = started.AddDays(-14); var cut7 = started.AddDays(-7);
+            using (var log = new System.Diagnostics.EventLog("System"))
+            {
+                var entries = log.Entries;
+                int scanned = 0;
+                for (int i = entries.Count - 1; i >= 0 && scanned < 40000 && (DateTime.Now - started).TotalSeconds < 12; i--, scanned++)
+                {
+                    var e = entries[i];
+                    if (e.TimeWritten < cut14) break;
+                    string src = e.Source ?? ""; int id = (int)(e.InstanceId & 0xFFFF);
+                    if (id == 41 && src.IndexOf("Kernel-Power", StringComparison.OrdinalIgnoreCase) >= 0) unexpected++;
+                    else if (e.TimeWritten >= cut7)
+                    {
+                        if (src == "Display" && id == 4101) shown++;
+                        else if ((src == "nvlddmkm" || src == "amdkmdag" || src == "amdwddmg") && e.EntryType != System.Diagnostics.EventLogEntryType.Information) vendor++;
+                    }
+                }
+            }
+            gpu = Math.Max(shown, vendor);
+        }
+
+        static List<string> ReadBadDrives()
+        {
+            var bad = new List<string>();
+            foreach (var d in Wmi.Query("select Caption, Status from Win32_DiskDrive", "Caption", "Status"))
+            {
+                string st = (d["Status"] ?? "").Trim();
+                if (st == "Pred Fail" || st == "Error" || st == "Degraded" || st == "NonRecover") bad.Add(string.IsNullOrWhiteSpace(d["Caption"]) ? "A drive" : d["Caption"].Trim());
+            }
+            return bad;
+        }
+
+        // Device Manager's yellow marks: a driver is missing or won't start (codes 10 12 18 19 28 31 37 38 39 41 43 52). Disabled (22) is on purpose.
+        static List<string> ReadBadDevices(out bool display)
+        {
+            display = false;
+            var names = new List<string>(); var codes = new HashSet<int> { 10, 12, 18, 19, 28, 31, 37, 38, 39, 41, 43, 52 };
+            foreach (var d in Wmi.Query("select Name, ConfigManagerErrorCode, PNPClass from Win32_PnPEntity where ConfigManagerErrorCode <> 0", "Name", "ConfigManagerErrorCode", "PNPClass"))
+            {
+                int code; if (!int.TryParse(d["ConfigManagerErrorCode"], out code) || !codes.Contains(code)) continue;
+                string n = string.IsNullOrWhiteSpace(d["Name"]) ? "Unknown device" : d["Name"].Trim();
+                if (!names.Contains(n)) names.Add(n);
+                if ((d["PNPClass"] ?? "") == "Display") display = true;
+            }
+            return names;
+        }
+
+        public static List<string> GpuNames()
+        {
+            var l = new List<string>();
+            foreach (var d in Wmi.Query("select Name from Win32_VideoController", "Name")) l.Add((d["Name"] ?? "").Trim());
+            return l;
+        }
+
+        // ---- the scan: every check on its own thread, so one slow Windows answer doesn't hold up the rest
+        static List<Finding> ScanHealth()
+        {
+            var apps = new List<PcTune.Startup>();
+            try { apps = PcTune.StartupApps(); } catch { }
+            var h = PcTune.Check(apps);
+            var l = new List<Finding>();
+            Add(l, DiskRule(h.DiskFree, h.DiskTotal, h.Drive)); Add(l, HddRule(h.DiskKind)); Add(l, JunkRule(h.Junk));
+            Add(l, RestartRule(h.RestartPending, h.Up, !StoreBuild.On)); Add(l, RamRule(h.MemLoad)); Add(l, StartupRule(h.StartupOn));
+            return l;
+        }
+
+        static List<Finding> ScanSettings()
+        {
+            var todo = new List<WinOpt.Item>(); bool admin = AdminStart.IsAdmin; int have = 0;
+            foreach (var it in WinOpt.Items)
+            {
+                if (it.Admin && !admin && !StoreBuild.On) continue;
+                bool? v = null; try { v = it.Get(); } catch { }
+                if (v == null) continue;
+                have++; if (v.Value != it.Best) todo.Add(it);
+            }
+            var l = new List<Finding>();
+            if (have > 0) l.Add(SettingsRule(todo));
+            return l;
+        }
+
+        static List<Finding> ScanDisplay()
+        {
+            var l = new List<Finding>();
+            bool laptop = false, onBattery = false;
+            try { var ps = SystemInformation.PowerStatus; laptop = (ps.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0; onBattery = ps.PowerLineStatus == PowerLineStatus.Offline; } catch { }
+            Add(l, BatteryRule(laptop, onBattery));
+            if (laptop && onBattery) return l;   // Windows can lower the refresh rate on battery by design: the battery line says it first
+            var all = Displays.All();
+            var low = new List<int[]>();
+            foreach (var d in all.OrderByDescending(x => x.Screen != null && x.Screen.Primary)) if (d.Hz > 0 && d.MaxHz > d.Hz + 1) low.Add(new[] { d.Number, d.Hz, d.MaxHz });
+            if (all.Count > 0) l.Add(HzRule(low, all.Count));
+            return l;
+        }
+
+        static List<Finding> ScanPaging() { var l = new List<Finding>(); Add(l, PagingRule(PagingBytes(), AdminStart.IsAdmin && !StoreBuild.On)); return l; }
+        static List<Finding> ScanCrashes() { int k, g; ReadCrashes(out k, out g); return CrashRules(k, g); }
+        static List<Finding> ScanDriveHealth() { var l = new List<Finding>(); Add(l, DriveHealthRule(ReadBadDrives())); return l; }
+        static List<Finding> ScanDevices() { bool d; var n = ReadBadDevices(out d); var l = new List<Finding>(); Add(l, DeviceRule(n, d)); return l; }
+        static List<Finding> ScanGpuDriver() { var l = new List<Finding>(); Add(l, GpuDriverRule(BasicOnly(GpuNames()))); return l; }
+        static List<Finding> ScanMemory() { var l = new List<Finding>(); Add(l, MemoryRule(MemSpeed.Read())); return l; }
+        static List<Finding> ScanReady() { var l = new List<Finding>(); Add(l, ReadyRule(GameReady.Read())); return l; }
+
+        public static Scanned Scan()
+        {
+            var jobs = new List<KeyValuePair<string, Func<List<Finding>>>>
+            {
+                new KeyValuePair<string, Func<List<Finding>>>("drive space and junk", ScanHealth),
+                new KeyValuePair<string, Func<List<Finding>>>("Windows settings", ScanSettings),
+                new KeyValuePair<string, Func<List<Finding>>>("monitor and power", ScanDisplay),
+                new KeyValuePair<string, Func<List<Finding>>>("paging file", ScanPaging),
+                new KeyValuePair<string, Func<List<Finding>>>("crash history", ScanCrashes),
+                new KeyValuePair<string, Func<List<Finding>>>("drive health", ScanDriveHealth),
+                new KeyValuePair<string, Func<List<Finding>>>("devices", ScanDevices),
+                new KeyValuePair<string, Func<List<Finding>>>("graphics driver", ScanGpuDriver),
+                new KeyValuePair<string, Func<List<Finding>>>("memory speed", ScanMemory),
+                new KeyValuePair<string, Func<List<Finding>>>("Secure Boot and TPM", ScanReady)
+            };
+            var results = new List<Finding>[jobs.Count];
+            var threads = new Thread[jobs.Count];
+            for (int i = 0; i < jobs.Count; i++)
+            {
+                int k = i;
+                threads[i] = new Thread(() => { try { results[k] = jobs[k].Value(); } catch { } }) { IsBackground = true };
+                threads[i].Start();
+            }
+            var s = new Scanned();
+            var end = DateTime.UtcNow.AddSeconds(45);   // the junk count on a PC with huge caches is the slow one
+            for (int i = 0; i < jobs.Count; i++)
+            {
+                int left = (int)Math.Max(1, (end - DateTime.UtcNow).TotalMilliseconds);
+                threads[i].Join(left);
+                var r = results[i];
+                if (r == null) { s.Skipped.Add(jobs[i].Key); continue; }
+                s.Found.AddRange(r.Where(f => f.Level > 0)); s.Fine.AddRange(r.Where(f => f.Level == 0));
+            }
+            s.Found = s.Found.OrderByDescending(f => f.Level).ToList();   // worst first, same order inside a level
+            return s;
+        }
+    }
+
     // WMI read through reflection: the update safety build (older copies too) only references a few system DLLs,
     // so System.Management must not be a compile-time reference.
     static class Wmi
@@ -18211,10 +18549,10 @@ namespace MouseSettingsApp
         }
 
         // Sidebar groups: pages in each group are reached with the tabs along the top.
-        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 19, 45, 21, 14 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41 }, new int[0], new[] { 48 }, new[] { 13, 39 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // 2.0.124: the controller has three tabs, Setup, Buttons and Test (pages 15-18, 22 and 37 became parts of them)   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
-        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", null, null, null, null, "Setup", "Key test", "Buttons", null, "Settings", "Screen test", "Monitor menu", null, "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", null, "Lag test", "Customize", null, "Whole PC", null, "App settings", "Setup", "Buttons", "Game settings", "Your PC", "Community", "GPU" };
+        static readonly int[][] Groups = { new[] { 0, 1, 2, 3, 4, 5, 35 }, new[] { 6, 20, 7, 8, 36, 9 }, new[] { 44, 19, 45, 21, 14 }, new[] { 23, 25, 24 }, new[] { 27, 38, 34, 30 }, new int[0], new[] { 32, 43, 46, 33 }, new[] { 47, 49, 28, 29, 41, 50 }, new int[0], new[] { 48 }, new[] { 13, 39 } };   // 2.0.60: Input delay joined Your PC, Game settings joined Apps, Community joined App   // 2.0.124: the controller has three tabs, Setup, Buttons and Test (pages 15-18, 22 and 37 became parts of them)   // page 31 was Discord (now a row on Apps)   // pages 11 and 12 were Profiles and Auto switch, page 42 was Game sound
+        static readonly string[] TabNames = { "Pointer", "Clicking", "Scrolling", "DPI & Hz", "Measure", "Test buttons", "Settings", "Key response", "Travel test", "GravaStar", "More", null, null, "App", "Test", null, null, null, null, "Setup", "Key test", "Buttons", null, "Settings", "Screen test", "Monitor menu", null, "Adapters", "Input delay", "Optimization", "Game profiles", "Discord", "Apps", "Streaming", "DNS", "Lights", "Lights", null, "Lag test", "Customize", null, "Whole PC", null, "App settings", "Setup", "Buttons", "Game settings", "Your PC", "Community", "GPU", "Find problems" };
         readonly int[] groupLast = { 0, 6, 44, 23, 27, 28, 32, 47, 46, 48, 13 };
-        static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9", "\uE716", "\uE950" };
+        static readonly string[] TabIcons = { "\uE7C9", "\uE962", "\uE70D", "\uEC4A", "\uED5E", "\uE7FC", "\uE713", "\uE916", "\uE9D2", "\uEA80", "\uE712", null, null, "\uE713", "\uE7FC", "\uE877", "\uE713", "\uE9D9", "\uE7B7", "\uE713", "\uE765", "\uE8AF", "\uE9D2", "\uE713", "\uE790", "\uE8A1", "\uE80A", "\uE839", "\uE916", "\uE945", "\uE7FC", "\uE720", "\uE71D", "\uE714", "\uE774", "\uEA80", "\uEA80", "\uEA80", "\uE916", "\uE790", "\uE91B", "\uE977", null, "\uE713", "\uE7FC", "\uE8AF", "\uE7FC", "\uE9D9", "\uE716", "\uE950" , "\uE7BA"};
         Panel tabBar;
         int curPage = -1;
         Devices devs;
@@ -18407,7 +18745,7 @@ namespace MouseSettingsApp
         void BuildPages()
         {
             BuildTabBar();
-            pages = new Panel[50];
+            pages = new Panel[51];
             for (int i = 0; i < pages.Length; i++)
             {
                 pages[i] = new Panel { Bounds = new Rectangle(238, 56, 662, 582), Visible = false, BackColor = Ui.Page, AutoScroll = true };   // scrolls when a tab is taller than the window, so nothing is cut off
@@ -18439,6 +18777,7 @@ namespace MouseSettingsApp
             BuildPcPage(pages[PagePc]);
             BuildYourPcPage(pages[PageYourPc]);
             BuildGpuPage(pages[PageGpu]);
+            BuildProbPage(pages[PageProb]);
             BuildCommunityPage(pages[PageCommunity]);
             BuildAppConfPage(pages[PageAppConf]);
             BuildGsPage(pages[PageGs]);
@@ -24866,6 +25205,367 @@ namespace MouseSettingsApp
             pcFilling = false;
         }
 
+        // ---- Find problems: scans the PC for what holds games back, and fixes what it can with one click
+        const int PageProb = 50;
+        class ProbRow
+        {
+            public ProblemFinder.Finding F; public CardPanel Card; public Panel Bar; public Label Title, Detail, Done; public Button Btn;
+            public int State;      // 0 waiting, 1 working, 2 fixed, 3 couldn't
+            public string Text;    // what the detail says now
+            public int H;
+        }
+        Label probInfo, probSummary, probFineLabel; Button probFixBtn, probScanBtn; Panel probList; CardPanel probFineCard;
+        bool probBusy, probDone;
+        DateTime probAt = DateTime.MinValue;
+        List<ProbRow> probRows = new List<ProbRow>();
+        System.Windows.Forms.Timer probHzTimer; ProbRow probHzRow;
+        static readonly Color ProbRed = Color.FromArgb(226, 84, 70), ProbAmber = Color.FromArgb(220, 150, 60);
+
+        void BuildProbPage(Panel p)
+        {
+            AddTitle(p, "Find problems");
+            probInfo = new Label { Text = "Looks for what holds your games back. Nothing changes until you click Fix.", Font = Ui.Small, ForeColor = Ui.Muted, Location = new Point(0, 44), Size = new Size(650, 22), UseMnemonic = false };
+            p.Controls.Add(probInfo);
+            probFixBtn = Ui.MakeButton("Fix all", new Rectangle(0, 76, 180, 44), true);
+            probFixBtn.Enabled = false;
+            probFixBtn.Click += delegate { ProbFixAll(); };
+            probScanBtn = Ui.MakeButton("Scan again", new Rectangle(188, 76, 160, 44), false);
+            probScanBtn.Click += delegate { RefreshProb(true); };
+            p.Controls.AddRange(new Control[] { probFixBtn, probScanBtn });
+            probSummary = new Label { Text = "Checking your PC...", Font = Ui.Bold, ForeColor = Ui.Text, Location = new Point(0, 130), Size = new Size(650, 24), UseMnemonic = false, AutoEllipsis = true };
+            p.Controls.Add(probSummary);
+            probList = new Panel { Location = new Point(0, 162), Size = new Size(662, 414), AutoScroll = true, BackColor = Ui.Page };
+            p.Controls.Add(probList);
+        }
+
+        // Height a wrapped text needs at the normal size (zoom scales both the text and the room the same). Measured 5% narrower,
+        // so a line that only just fits at another size or in another font still has room.
+        static int ProbWrapH(string text, int w)
+        {
+            return Math.Max(18, TextRenderer.MeasureText(text, Ui.Small, new Size(w * 95 / 100, 10000), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 12);
+        }
+
+        void RefreshProb(bool force)
+        {
+            if (probBusy || probList == null) return;
+            if (!force && probDone && (DateTime.Now - probAt).TotalMinutes < 10) return;
+            probBusy = true;
+            ProbButtons();
+            probSummary.Text = "Checking your PC...  this takes a few seconds"; probSummary.ForeColor = Ui.Text;
+            ProblemFinder.Scanned s = null;
+            RunInBackground(() => { s = ProblemFinder.Scan(); }, () =>
+            {
+                probBusy = false; probDone = true; probAt = DateTime.Now;
+                ProbFill(s);
+                ProbButtons();
+            });
+        }
+
+        void ProbForget(Control c)
+        {
+            foreach (Control k in c.Controls) ProbForget(k);
+            zoomBase.Remove(c); zoomFont.Remove(c); zoomHooked.Remove(c);
+        }
+
+        void ProbClear()
+        {
+            probList.AutoScrollPosition = Point.Empty;
+            foreach (Control c in probList.Controls.Cast<Control>().ToList()) { probList.Controls.Remove(c); ProbForget(c); c.Dispose(); }
+            probRows.Clear(); probFineCard = null; probFineLabel = null;
+        }
+
+        void ProbFill(ProblemFinder.Scanned s)
+        {
+            probList.SuspendLayout();
+            ProbClear();
+            if (s != null)
+            {
+                foreach (var f in s.Found) { var r = ProbMakeRow(f); probRows.Add(r); }
+                var lines = new List<string>();
+                if (s.Fine.Count > 0) lines.Add(string.Join(", ", s.Fine.Select(f => f.Title).ToArray()) + ".");
+                if (s.Skipped.Count > 0) lines.Add("Couldn't check: " + string.Join(", ", s.Skipped.ToArray()) + ".");
+                if (lines.Count > 0)
+                {
+                    probFineCard = new CardPanel { Title = s.Fine.Count > 0 ? "Looks fine" : "Not checked", Bounds = new Rectangle(0, 0, 630, 80) };
+                    probFineLabel = new Label { Text = string.Join("\n", lines.ToArray()), Font = Ui.Small, ForeColor = Ui.Muted, Bounds = new Rectangle(16, 34, 598, 24), UseMnemonic = false };
+                    probFineCard.Controls.Add(probFineLabel);
+                    probList.Controls.Add(probFineCard);
+                }
+            }
+            ProbLayout();
+            probList.ResumeLayout();
+            ProbSummary();
+        }
+
+        ProbRow ProbMakeRow(ProblemFinder.Finding f)
+        {
+            var r = new ProbRow { F = f, Text = f.Detail };
+            r.Card = new CardPanel { Bounds = new Rectangle(0, 0, 630, 60) };
+            r.Bar = new Panel { BackColor = f.Level >= 3 ? ProbRed : f.Level == 2 ? ProbAmber : Ui.Muted, Bounds = new Rectangle(10, 12, 4, 36) };
+            r.Title = new Label { Text = f.Title, Font = Ui.Bold, ForeColor = Ui.Text, Bounds = new Rectangle(22, 8, 440, 24), UseMnemonic = false, AutoEllipsis = true };
+            r.Detail = new Label { Text = f.Detail, Font = Ui.Small, ForeColor = Ui.Muted, Bounds = new Rectangle(22, 34, 440, 20), UseMnemonic = false };
+            r.Card.Controls.AddRange(new Control[] { r.Bar, r.Title, r.Detail });
+            if (f.Auto || f.HandText != null)
+            {
+                r.Btn = Ui.MakeButton(f.Auto ? (f.FixText ?? "Fix it") : f.HandText, new Rectangle(474, 12, 140, 34), f.Auto);
+                r.Btn.Click += delegate { ProbClick(r); };
+                r.Done = new Label { Text = "", Font = Ui.Bold, ForeColor = Ui.Good, Bounds = new Rectangle(474, 18, 140, 24), UseMnemonic = false, Visible = false, TextAlign = ContentAlignment.MiddleCenter };
+                r.Card.Controls.Add(r.Btn); r.Card.Controls.Add(r.Done);
+            }
+            probList.Controls.Add(r.Card);
+            return r;
+        }
+
+        // Sizes one row to its text; the card's own place comes from ProbLayout.
+        void ProbRowLayout(ProbRow r)
+        {
+            int tw = r.Btn != null ? 440 : 592;
+            int dh = ProbWrapH(r.Text, tw);
+            r.H = Math.Max(60, 34 + dh + 12);
+            Place(r.Bar, new Rectangle(10, 12, 4, r.H - 24));
+            Place(r.Title, new Rectangle(22, 8, tw, 24));
+            Place(r.Detail, new Rectangle(22, 34, tw, dh));
+            if (r.Btn != null) { Place(r.Btn, new Rectangle(474, (r.H - 34) / 2, 140, 34)); Place(r.Done, new Rectangle(474, (r.H - 24) / 2, 140, 24)); }
+        }
+
+        void ProbLayout()
+        {
+            var at = probList.AutoScrollPosition;   // stays where it was when a row changes
+            probList.AutoScrollPosition = Point.Empty;
+            int y = 0;
+            foreach (var r in probRows) { ProbRowLayout(r); Place(r.Card, new Rectangle(0, y, 630, r.H)); y += r.H + 8; }
+            if (probFineCard != null)
+            {
+                int fh = ProbWrapH(probFineLabel.Text, 598);
+                Place(probFineLabel, new Rectangle(16, 34, 598, fh));
+                int ch = 34 + fh + 12;
+                Place(probFineCard, new Rectangle(0, y, 630, ch));
+            }
+            if (at != Point.Empty) probList.AutoScrollPosition = new Point(-at.X, -at.Y);
+        }
+
+        // What a row looks like in each state: waiting (a button), working, fixed (green), couldn't (the button again).
+        void ProbShow(ProbRow r)
+        {
+            r.Detail.Text = r.Text;
+            r.Bar.BackColor = r.State == 2 ? Ui.Good : r.F.Level >= 3 ? ProbRed : r.F.Level == 2 ? ProbAmber : Ui.Muted;
+            if (r.Btn != null)
+            {
+                r.Btn.Visible = r.State == 0 || r.State == 3;
+                r.Done.Visible = r.State == 1 || r.State == 2;
+                r.Done.Text = r.State == 1 ? "Working..." : r.State == 2 ? "Fixed ✓" : "";
+                r.Done.ForeColor = r.State == 2 ? Ui.Good : Ui.Muted;
+            }
+            ProbLayout();
+        }
+
+        void ProbSummary()
+        {
+            int total = probRows.Count, fixedN = probRows.Count(r => r.State == 2);
+            int auto = probRows.Count(r => r.F.Auto && r.State != 2), rest = probRows.Count(r => !r.F.Auto && r.State != 2);
+            if (total == 0) { probSummary.Text = "No problems found ✓"; probSummary.ForeColor = Ui.Good; return; }
+            if (fixedN == total) { probSummary.Text = "Fixed " + (total == 1 ? "it" : "all " + total) + " ✓"; probSummary.ForeColor = Ui.Good; return; }
+            int open = total - fixedN;
+            string t = (fixedN > 0 ? "Fixed " + fixedN + ". " : "") + (open == 1 ? "1 thing" : open + " things") + " to look at";
+            if (auto > 0 && rest > 0) t += ": " + auto + " can be fixed here, " + rest + " need" + (rest == 1 ? "s" : "") + " you";
+            else if (auto > 0) t += ": " + (auto == 1 ? "it" : "all " + auto) + " can be fixed here";
+            else t += ": " + (rest == 1 ? "it needs" : "they need") + " you";
+            probSummary.Text = t + "."; probSummary.ForeColor = Ui.Text;
+        }
+
+        void ProbButtons()
+        {
+            if (probFixBtn == null) return;
+            int n = probRows.Count(r => r.F.Auto && r.F.InAll && (r.State == 0 || r.State == 3));
+            probFixBtn.Enabled = !probBusy && n > 0;
+            probFixBtn.Text = n > 1 ? "Fix all (" + n + ")" : "Fix all";
+            probScanBtn.Enabled = !probBusy;
+            foreach (var r in probRows) if (r.Btn != null && (r.State == 0 || r.State == 3)) r.Btn.Enabled = !probBusy;
+        }
+
+        void ProbClick(ProbRow r)
+        {
+            if (probBusy) return;
+            if (r.F.Auto) ProbFix(new List<ProbRow> { r }); else ProbHand(r.F.Key);
+        }
+
+        void ProbFixAll()
+        {
+            if (probBusy) return;
+            var rows = probRows.Where(r => r.F.Auto && r.F.InAll && (r.State == 0 || r.State == 3)).ToList();
+            if (rows.Count > 0) ProbFix(rows);
+        }
+
+        // What each fix does, in full (shown whole in the Store version's box) and short (for the one-line status bar).
+        static void ProbWords(ProbRow r, out string full, out string shortText)
+        {
+            var d = r.F.Data;
+            switch (r.F.Key)
+            {
+                case "junk": full = "delete " + PcTune.Size((long)d) + " of junk files (they can't be brought back)"; shortText = "clean " + PcTune.Size((long)d) + " of junk"; break;
+                case "settings":
+                    int n = ((List<WinOpt.Item>)d).Count;
+                    full = "set " + n + " Windows setting" + (n == 1 ? "" : "s") + " for games (Undo on Optimization puts them back)"; shortText = "set " + n + " setting" + (n == 1 ? "" : "s"); break;
+                case "paging": full = "let Windows manage the paging file (it takes a restart)"; shortText = "paging file"; break;
+                case "hz": full = "set your monitor to its top refresh rate (you get 15 seconds to keep it or go back)"; shortText = "monitor to top Hz"; break;
+                default: full = "fix this"; shortText = "fix this"; break;
+            }
+        }
+
+        void ProbFix(List<ProbRow> rows)
+        {
+            var fulls = new List<string>(); var shorts = new List<string>();
+            foreach (var r in rows) { string a, b; ProbWords(r, out a, out b); fulls.Add(a); shorts.Add(b); }
+            string head = rows.Count == 1 ? "Fix this?" : "Fix " + rows.Count + " problems?";
+            string ask = head + " This will " + string.Join("; ", fulls.ToArray()) + ".";
+            string mid = (rows.Count == 1 ? "Fix: " : "Fix " + rows.Count + ": ") + string.Join(", ", shorts.ToArray()) + "?";
+            ShowConfirmBox(ask, null, "Fix", () => ProbRunFix(rows), mid, head);
+        }
+
+        void ProbRunFix(List<ProbRow> rows)
+        {
+            if (probBusy) return;
+            probBusy = true;
+            foreach (var r in rows) { r.State = 1; ProbShow(r); }
+            ProbButtons(); ProbSummary();
+            SetStatus("Working on it...");
+            var work = rows.Where(r => r.F.Key != "hz").ToList(); var hz = rows.FirstOrDefault(r => r.F.Key == "hz");
+            RunInBackground(() =>
+            {
+                foreach (var r in work)
+                {
+                    try { r.Text = ProbDo(r); r.State = 2; }
+                    catch (Exception ex) { r.Text = r.F.Detail + " Couldn't fix it: " + ProbWhy(ex); r.State = 3; }
+                }
+            }, () =>
+            {
+                probBusy = false;
+                foreach (var r in work) ProbShow(r);
+                if (hz != null) ProbFixHz(hz);
+                ProbButtons(); ProbSummary();
+                int ok = rows.Count(r => r.State == 2);
+                if (monRevert == null) SetStatus(ok == rows.Count ? (ok == 1 ? "Fixed ✓" : "Fixed " + ok + " things ✓") : "Fixed " + ok + " of " + rows.Count + ". The rest are marked below.");
+            });
+        }
+
+        // An error as one short sentence: Windows' own messages can be long and full of paths.
+        static string ProbWhy(Exception ex)
+        {
+            string m = Regex.Replace(ex.Message ?? "", @"\s+", " ").Trim();
+            if (m.Length == 0) return "Windows said no.";
+            if (m.Length > 110) m = m.Substring(0, 107).TrimEnd() + "...";
+            return m;
+        }
+
+        // Runs on a worker thread; a thrown error shows as "Couldn't fix it".
+        string ProbDo(ProbRow r)
+        {
+            switch (r.F.Key)
+            {
+                case "junk":
+                    {
+                        int files; long freed = PcTune.CleanJunk(out files);
+                        return "Cleaned " + PcTune.Size(freed) + " (" + files.ToString("N0") + " files). Files in use were left alone.";
+                    }
+                case "settings":
+                    {
+                        var todo = (List<WinOpt.Item>)r.F.Data;
+                        string restore = "";
+                        if (todo.Any(it => it.Admin) && AdminStart.IsAdmin) restore = PcTune.RestorePoint() ?? "";   // a Windows restore point first, as Optimize my PC does
+                        int bad = WinOpt.BestAll(todo);
+                        if (bad >= todo.Count) throw new InvalidOperationException("Windows refused them.");
+                        return restore + (todo.Count - bad) + " set for games" + (bad > 0 ? ", " + bad + " refused by Windows" : "") + ". Undo is on the Optimization tab.";
+                    }
+                case "paging":
+                    {
+                        string script = "try { $cs = Get-WmiObject Win32_ComputerSystem -EnableAllPrivileges; $cs.AutomaticManagedPagefile = $true; $null = $cs.Put(); if ((Get-WmiObject Win32_ComputerSystem).AutomaticManagedPagefile) { exit 0 } else { exit 2 } } catch { exit 1 }";
+                        var psi = new ProcessStartInfo(Store.PowerShellExe, "-NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -WindowStyle Hidden -EncodedCommand " + Store.PsCode(script))
+                        { UseShellExecute = false, CreateNoWindow = true };
+                        using (var p = Process.Start(psi))
+                        {
+                            if (!p.WaitForExit(60000)) { try { p.Kill(); } catch { } throw new InvalidOperationException("Windows took too long."); }
+                            if (p.ExitCode != 0) throw new InvalidOperationException("Windows refused (it needs Axiontune running as admin).");
+                        }
+                        return "Windows will manage the paging file from now on. Restart your PC to finish.";
+                    }
+            }
+            throw new InvalidOperationException("nothing to do");
+        }
+
+        // The refresh rate is changed here on the window's thread, with the same 15-second "keep it?" safety the Monitor tab has.
+        void ProbFixHz(ProbRow r)
+        {
+            var plan = new List<object[]>();
+            try { foreach (var m in Displays.All()) if (m.Hz > 0 && m.MaxHz > m.Hz + 1) plan.Add(new object[] { m.Device, m.NativeW, m.NativeH, m.MaxHz, m.Number }); } catch { }
+            if (plan.Count == 0) { r.State = 2; r.Text = "Already at the top refresh rate."; ProbShow(r); return; }
+            if (monRevert != null) { r.State = 3; r.Text = r.F.Detail + " Couldn't fix it: another display change is waiting for your OK."; ProbShow(r); return; }
+            string what = plan.Count == 1 ? plan[0][3] + " Hz" : "the top refresh rates";
+            TryDisplayChange(what, () => Displays.SetModes(plan));
+            if (monRevert != null)
+            {
+                r.State = 2; r.Text = "Set to " + what + ". Click Confirm (bottom right) within 15 seconds to keep it, or it goes back.";
+                probHzRow = r;
+                if (probHzTimer == null) { probHzTimer = new System.Windows.Forms.Timer { Interval = 18000 }; probHzTimer.Tick += delegate { probHzTimer.Stop(); if (probHzRow != null) ProbHzCheck(probHzRow); }; }
+                probHzTimer.Stop(); probHzTimer.Start();
+            }
+            else { r.State = 3; r.Text = r.F.Detail + " Couldn't fix it: Windows didn't accept that. Nothing was changed."; }
+            ProbShow(r); ProbSummary();
+        }
+
+        // After the 15 seconds: is the monitor still on its top rate, or did it go back because nobody pressed Confirm?
+        void ProbHzCheck(ProbRow r)
+        {
+            bool low = false;
+            RunInBackground(() => { try { low = Displays.All().Any(m => m.Hz > 0 && m.MaxHz > m.Hz + 1); } catch { } }, () =>
+            {
+                if (!probRows.Contains(r)) return;
+                if (low) { r.State = 3; r.Text = r.F.Detail + " It went back because it wasn't confirmed. Fix it again and click Confirm in time."; }
+                else r.Text = "Set to the top refresh rate and kept ✓";
+                ProbShow(r); ProbSummary(); ProbButtons();
+            });
+        }
+
+        void ProbHand(string key)
+        {
+            switch (key)
+            {
+                case "disk": OpenUri("ms-settings:storagesense"); break;
+                case "paging": try { Process.Start(new ProcessStartInfo(Store.Sys("SystemPropertiesPerformance.exe")) { UseShellExecute = false }); } catch { OpenUri("ms-settings:about"); } break;
+                case "restart": ProbRestart(); break;
+                case "devices": try { Process.Start(new ProcessStartInfo(Store.Sys("mmc.exe"), "devmgmt.msc") { UseShellExecute = false }); } catch { } break;
+                case "crash": case "gpucrash": case "gpudriver": ProbDriverPage(); break;
+                case "startup": SelectPage(PagePc); break;
+                case "memory": case "ready": SelectPage(PageYourPc); break;
+            }
+        }
+
+        void ProbRestart()
+        {
+            ShowConfirmBox("Restart your PC now? Save your work first.", null, "Restart", () =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(Store.Sys("shutdown.exe"), "/r /t 10 /c \"Axiontune: restarting\"") { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden });
+                    SetStatus("Restarting in 10 seconds...");
+                }
+                catch { SetStatus("Couldn't restart from here. Restart from the Start menu."); }
+            }, "Restart now? Save your work first.", "Restart now?");
+        }
+
+        // The driver download page for the graphics chip (NVIDIA, AMD or Intel), or Windows Update when it isn't one of those.
+        void ProbDriverPage()
+        {
+            var names = new List<string>();
+            RunInBackground(() => { try { names = ProblemFinder.GpuNames(); } catch { } }, () =>
+            {
+                string all = string.Join(" ", names.ToArray()).ToLowerInvariant(), url = "ms-settings:windowsupdate";
+                if (all.Contains("nvidia")) url = "https://www.nvidia.com/Download/index.aspx";
+                else if (all.Contains("amd") || all.Contains("radeon") || all.Contains("advanced micro")) url = "https://www.amd.com/en/support/download/drivers.html";
+                else if (all.Contains("intel")) url = "https://www.intel.com/content/www/us/en/download-center/home.html";
+                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+            });
+        }
+
         // ---- Your PC: live hardware readings and installed drivers (read-only)
         const int YpRows = 8;
         Label[] ypVal = new Label[YpRows], ypName = new Label[YpRows]; Button[] ypShowBtns = new Button[5]; Button ypSpeedBtn; CardPanel ypLive, ypDrv;
@@ -27439,6 +28139,7 @@ namespace MouseSettingsApp
             if (index == PageGpu) RefreshGpu();
             if (index == PageCommunity) LoadCommunity(false);
             if (index == PageAppConf) RefreshAppConf();
+            if (index == PageProb) RefreshProb(false);
             if (index == PageGames) RefreshGames();
             if (index == PageApps) RefreshApps();
             if (index == PageStream) RefreshStream();
@@ -27457,6 +28158,7 @@ namespace MouseSettingsApp
         bool CaptureBusy(int index)
         {
             if (index == PageYourPc) return ypBusy || ypDriversBusy;
+            if (index == PageProb) return probBusy;
             if (index == PageDns) return dnsBusy;
             if (index == PageCommunity) return comBusy;
             if (index == PageGs || index == PageGsBtns) return gpBusy;
@@ -29572,6 +30274,7 @@ namespace MouseSettingsApp
             if (index == PageGpu) RefreshGpu();
             if (index == PageCommunity) LoadCommunity(false);
             if (index == PageAppConf) RefreshAppConf();
+            if (index == PageProb) RefreshProb(false);
             if ((index == PageGs || index == PageGsBtns) && !gpBusy && !GpDirty()) GpLoad(gpSet != null ? gpProfile : 0);
             if (index == PageGames) RefreshGames();
             if (index == PageApps) RefreshApps();
@@ -32453,9 +33156,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.150";
+        public const string Version = "2.0.152";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Game settings now sets launch options by itself in Steam and in the EA app (while they are closed), and shows where to paste them in every other launcher.";
+        public const string WhatsNew = "New Find problems tab (under Your PC): it checks your PC for what holds games back, like a full drive, junk files, a slow monitor setting, a missing paging file or a failing drive, and fixes what it can in one click.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
