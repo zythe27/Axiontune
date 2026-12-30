@@ -5446,7 +5446,11 @@ namespace MouseSettingsApp
         const string Base = "https://abacus.jasoncameron.dev/", Ns = "geardeck-app-7f3c9a";
 
         public static long Window(DateTime utc) { return (long)(utc - new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMinutes / 5; }
-        public static string Day(DateTime utc) { return utc.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture); }
+        public static string Day(DateTime utc) { return "2-" + utc.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture); }   // "2-": started over on 2026-12-30, see below
+
+        // Axiontune only runs for people on Windows. Anywhere else it is one of our own test runs: those were counted as new users until
+        // 2.0.152 (that is why the day count and "in all" started over with new names), so they never reach the counter now.
+        static readonly bool OnWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
 
         // The counter service allows 30 requests per 10 seconds per PC and answers "429" beyond that. Loading the
         // Community page needs more than that, so reads past the limit failed silently and people were missing from
@@ -5483,6 +5487,7 @@ namespace MouseSettingsApp
         static string Get1(string what, string key, out bool again)
         {
             again = false;
+            if (!OnWindows) return null;
             Throttle();
             try
             {
@@ -5531,6 +5536,7 @@ namespace MouseSettingsApp
         static string Send1(string path, string method, string token, out int status)
         {
             status = 0;
+            if (!OnWindows) return null;
             Throttle();
             try
             {
@@ -12853,8 +12859,8 @@ namespace MouseSettingsApp
             get { return StoreBuild.On ? !GetFlag("counton") : GetFlag("countoff"); }   // Store version: off until you turn it on
             set { if (StoreBuild.On) SetFlag("counton", !value); else SetFlag("countoff", value); }
         }
-        // The once-per-PC counts ("pcs" and the gp- gear counters) have their own marks, so every PC is counted again once, properly.
-        public static bool CountedPc { get { return GetFlag("countpc"); } set { SetFlag("countpc", value); } }
+        // The once-per-PC counts ("pcs2" and the gp- gear counters) have their own marks, so every PC is counted again once, properly.
+        public static bool CountedPc { get { return GetFlag("countpc2"); } set { SetFlag("countpc2", value); } }
         public static string GearPcSent { get { return Opt("gearpc"); } set { SetOpt("gearpc", value); } }
         // the last 5-minute window counted, so a restart in the same window doesn't count twice
         public static long CountWindow
@@ -12894,7 +12900,7 @@ namespace MouseSettingsApp
         // One text file with every Axiontune setting, to keep or to move to another PC.
         const string BackupHeader = "Axiontune settings backup";
         static readonly string[] PcOnly = { "publishdir=", "seenversion=", "updateurl=", "testcopy=", "testers=", "discordid=", "discordname=", "discordwhen=", "username=", "userslot=", "userkeys=", "namekey=", "pendingname=", "setkeys=", "setsent=",
-            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "gearpc=", "gearsent=", "brwdone=", "brwwas-", "dnsold=", "dnsold-", "launchset=", "launchdone=", "launchauto=", "launchautoea=" };
+            "showsetup=", "showkey=", "usergearsent=", "unlist=", "counton=", "countoff=", "countwin=", "countday=", "countall=", "countpc=", "countpc2=", "gearpc=", "gearsent=", "brwdone=", "brwwas-", "dnsold=", "dnsold-", "launchset=", "launchdone=", "launchauto=", "launchautoea=", "gameauto=", "gameautodone=" };
         static readonly string[] NotBackedUp = { "errors.txt", "network_test.txt", "network_test_stop.txt" };
 
         // The only files a backup can put back. A backup can come from someone else, so it gets no say in anything but settings.
@@ -28166,6 +28172,23 @@ namespace MouseSettingsApp
             return false;
         }
 
+        [DllImport("user32.dll")] static extern uint GetGuiResources(IntPtr process, uint what);
+        // How this copy is doing: windows, drawing objects and memory after how long, and the errors it wrote down.
+        static string HealthLine()
+        {
+            string errors = "none";
+            string file = Path.Combine(Store.DataDir, "errors.txt");
+            if (File.Exists(file))
+            {
+                var all = File.ReadAllLines(file);
+                var heads = all.Select((l, i) => new { l, i }).Where(x => Regex.IsMatch(x.l, @"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  Axiontune ")).ToList();
+                if (heads.Count > 0) errors = heads.Count + ", newest " + string.Join(" | ", all.Skip(heads[heads.Count - 1].i).Take(6).Select(x => x.Trim()).ToArray());
+            }
+            using (var p = Process.GetCurrentProcess())
+                return "health  up " + (DateTime.Now - p.StartTime).TotalHours.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " h  windows " + GetGuiResources(p.Handle, 1) + "  drawing " + GetGuiResources(p.Handle, 0)
+                    + "  handles " + p.HandleCount + "  memory " + p.PrivateMemorySize64 / 1048576 + " MB  errors " + errors;
+        }
+
         void DoSnaps()
         {
             snapping = true;
@@ -28242,6 +28265,7 @@ namespace MouseSettingsApp
             finally
             {
                 try { if (host != null) { host.Close(); host.Dispose(); } } catch { }
+                try { log.AppendLine(HealthLine()); } catch { }
                 try { File.WriteAllText(Path.Combine(SnapRoot, "snaps", "done.txt"), log.ToString()); } catch { }
                 snapping = false;
             }
@@ -28626,7 +28650,7 @@ namespace MouseSettingsApp
                 {
                     if (w != countWindow) okW = Counter.Hit("on-" + w);
                     if (day != lastDay) okD = Counter.Hit("day-" + day);
-                    if (!once) { int first = Counter.FirstTime("pc"); okO = first == 0 || (first == 1 && Counter.Hit("pcs")); }
+                    if (!once) { int first = Counter.FirstTime("pc2"); okO = first == 0 || (first == 1 && Counter.Hit("pcs2")); }
                     // the gear this PC has, each counted once ever (model names only)
                     try
                     {
@@ -28658,7 +28682,7 @@ namespace MouseSettingsApp
                 cur = Counter.Read("on-" + w);
                 prev = Counter.Read("on-" + (w - 1));
                 today = Counter.Read("day-" + day);
-                all = Counter.Read("pcs");   // each PC once (the old "all" counted the same PC again after a reinstall)
+                all = Counter.Read("pcs2");   // each PC once (the old "pcs" had our own test runs in it)
             }, () =>
             {
                 if (cur < 0 && all < 0) { liveText = "Live count: couldn't reach the counter"; ShowUsers(); return; }
@@ -33156,9 +33180,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.152";
+        public const string Version = "2.0.153";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "New Find problems tab (under Your PC): it checks your PC for what holds games back, like a full drive, junk files, a slow monitor setting, a missing paging file or a failing drive, and fixes what it can in one click.";
+        public const string WhatsNew = "Game settings: Put back all now undoes only what Axiontune changed, so your keys, sound and other changes stay. Warframe can be set for your PC too. The user count started over, because our own test runs were in it.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -35002,77 +35026,217 @@ namespace MouseSettingsApp
         }
 
         // Backs the file up once (the first time Axiontune changes it), then sets each value where the game has it.
-        // Settings the game doesn't have are left out, so nothing new is added to a game's file. Returns how many changed.
+        // Settings the game doesn't have are left out, so nothing new is added to a game's file (two games leave out whatever is at its
+        // default: there a missing one is added). Returns how many changed.
         public static int ApplyUnreal(string path, Setup s) { int present; return ApplyUnreal(path, s, out present); }
 
         // present: how many of the settings Axiontune sets are in the file at all (a game's first file can be nearly empty).
         public static int ApplyUnreal(string path, Setup s, out int present)
         {
-            present = 0;
-            int found = 0;
-            int kind;
+            int kind, found = 0;
             var rules = RulesFor(path, s, out kind);
-            string backup = path + ".axiontune-backup";
-            if (!File.Exists(backup)) File.Copy(path, backup);
-            var attr = File.GetAttributes(path);
-            if ((attr & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attr & ~FileAttributes.ReadOnly);
-            string text; Encoding enc;
+            Encoding enc;
+            string before = ReadConfig(path, out enc), text = before;
+            var recs = new List<string[]>();
+            foreach (var kv in rules)
+            {
+                string key = kv.Key, want = kv.Value;
+                int had = found;
+                var pats = PatternsFor(kind, key);
+                for (int p = 0; p < pats.Count; p++)
+                {
+                    int line = 0, pat = p;
+                    text = Regex.Replace(text, pats[p], m =>
+                    {
+                        found++;
+                        string at = pat + ":" + line++, old = m.Groups[2].Value, val = PickValue(want, old.Trim(), m.Groups[3].Value);
+                        if (val == null || string.Equals(old.Trim(), val, StringComparison.OrdinalIgnoreCase)) return m.Value;
+                        recs.Add(new[] { path, key, at, old, val });
+                        return m.Groups[1].Value + val + m.Groups[3].Value;
+                    }, LineOpts);
+                }
+                if (found > had) continue;
+                string with = AddLine(text, kind, key, want);
+                if (with == null) continue;
+                text = with; found++;
+                recs.Add(new[] { path, key, "+", "", want });
+            }
+            present = found;
+            if (recs.Count == 0) return 0;   // nothing to change: no copy either
+            lock (setLock)
+            {
+                var all = SetRecs();
+                string backup = path + ".axiontune-backup";
+                bool first = !File.Exists(backup);
+                if (first)
+                {
+                    File.Copy(path, backup);
+                    File.SetAttributes(backup, File.GetAttributes(backup) & ~FileAttributes.ReadOnly);   // the copy of a locked file would be locked too
+                    all.RemoveAll(r => SamePath(r[0], path));
+                }
+                else if (!all.Any(r => SamePath(r[0], path))) { try { all.AddRange(FromBackup(path, kind, rules, before)); } catch { } }   // set by an older version: Put back goes all the way back
+                try { WriteConfig(path, text, enc); }
+                catch
+                {
+                    // nothing was changed (the game has the file open, for example): no copy either, so the game isn't shown as set
+                    if (first) { try { Encoding e; if (ReadConfig(path, out e) == before) File.Delete(backup); } catch { } }
+                    throw;
+                }
+                foreach (var r in recs)
+                {
+                    var was = all.FirstOrDefault(x => SamePath(x[0], path) && x[1] == r[1] && x[2] == r[2]);
+                    if (was != null) was[4] = r[4]; else all.Add(r);
+                }
+                SaveSetRecs(all);
+            }
+            return recs.Count;
+        }
+
+        const RegexOptions LineOpts = RegexOptions.Multiline | RegexOptions.IgnoreCase;
+        // Where a settings file holds one setting, by the kind of file: group 1 is what comes before the value, 2 the value, 3 what follows it.
+        static List<string> PatternsFor(int kind, string key)
+        {
+            string k = Regex.Escape(key);
+            var pats = new List<string>();
+            switch (kind)
+            {
+                case 0: pats.Add(@"^([ \t]*" + k + @"[ \t]*=[ \t]*)([^\r\n]*?)()(?=\r?$)"); break;                       // Unreal: Key=Value
+                case 1: pats.Add(@"^([ \t]*""" + k + @"""[ \t]+"")([^""\r\n]*)("")"); break;                               // Valve: "key" "value"
+                case 2: case 9: pats.Add(@"^([ \t]*" + k + @"[ \t]*=[ \t]*""?)([^""\r\n]*?)(""?[ \t]*)(?=\r?$)"); break;    // ini: Key=Value or Key = "Value" (9: Warframe)
+                case 3: pats.Add(@"^(" + k + @":)([^\r\n]*?)()(?=\r?$)"); break;                                           // Minecraft: key:value
+                case 4: pats.Add(@"^(" + k + @"(?:@[^=\r\n]*?)?[ \t]*=[ \t]*)([^/\r\n]*?)([ \t]*(?://[^\r\n]*)?)(?=\r?$)"); break;   // Call of Duty
+                case 5: pats.Add(@"(<" + k + @">)([^<]*)(</" + k + @">)"); pats.Add(@"(<" + k + @"\s+value="")([^""]*)("")"); break;   // xml
+                case 7: pats.Add(@"(""" + k + @"""\s*:\s*""?)([^"",}\]\r\n]*?)(""?)(?=\s*[,}\]])"); break;             // json: "key":value
+                case 8: pats.Add(@"(<(?:int|bool|token|float)\s+name=""" + k + @""">)([^<]*)(</(?:int|bool|token|float)>)"); break;   // Roblox xml
+                case 6: pats.Add(@"^([ \t]*" + k + @"[ \t]+""?)([^""\r\n]*?)(""?[ \t]*)(?=\r?$)"); break;                  // Rust: key "value"
+            }
+            return pats;
+        }
+
+        static string ReadConfig(string path, out Encoding enc)
+        {
+            string text;
             using (var r = new StreamReader(path, new UTF8Encoding(false), true)) { text = r.ReadToEnd(); enc = r.CurrentEncoding; }
             // letters that aren't UTF-8 (an older game's file): byte for byte, so none of them is damaged
             if (text.IndexOf('\uFFFD') >= 0) { enc = Encoding.GetEncoding(28591); text = File.ReadAllText(path, enc); }
-            int changed = 0;
-            foreach (var kv in rules)
+            return text;
+        }
+        static void WriteConfig(string path, string text, Encoding enc)
+        {
+            var attr = File.GetAttributes(path);
+            bool locked = (attr & FileAttributes.ReadOnly) != 0;
+            string tmp = path + ".tmp";
+            if (locked) File.SetAttributes(path, attr & ~FileAttributes.ReadOnly);
+            try
             {
-                string k = Regex.Escape(kv.Key), want = kv.Value;
-                var pats = new List<string>();
-                switch (kind)
-                {
-                    case 0: pats.Add(@"^([ \t]*" + k + @"[ \t]*=[ \t]*)([^\r\n]*?)()(?=\r?$)"); break;                       // Unreal: Key=Value
-                    case 1: pats.Add(@"^([ \t]*""" + k + @"""[ \t]+"")([^""\r\n]*)("")"); break;                               // Valve: "key" "value"
-                    case 2: pats.Add(@"^([ \t]*" + k + @"[ \t]*=[ \t]*""?)([^""\r\n]*?)(""?[ \t]*)(?=\r?$)"); break;            // ini: Key=Value or Key = "Value"
-                    case 3: pats.Add(@"^(" + k + @":)([^\r\n]*?)()(?=\r?$)"); break;                                           // Minecraft: key:value
-                    case 4: pats.Add(@"^(" + k + @"(?:@[^=\r\n]*?)?[ \t]*=[ \t]*)([^/\r\n]*?)([ \t]*(?://[^\r\n]*)?)(?=\r?$)"); break;   // Call of Duty
-                    case 5: pats.Add(@"(<" + k + @">)([^<]*)(</" + k + @">)"); pats.Add(@"(<" + k + @"\s+value="")([^""]*)("")"); break;   // xml
-                    case 7: pats.Add(@"(""" + k + @"""\s*:\s*""?)([^"",}\]\r\n]*?)(""?)(?=\s*[,}\]])"); break;             // json: "key":value
-                    case 8: pats.Add(@"(<(?:int|bool|token|float)\s+name=""" + k + @""">)([^<]*)(</(?:int|bool|token|float)>)"); break;   // Roblox xml
-                    case 6: pats.Add(@"^([ \t]*" + k + @"[ \t]+""?)([^""\r\n]*?)(""?[ \t]*)(?=\r?$)"); break;                  // Rust: key "value"
-                }
-                if (kind == 7 && !Regex.IsMatch(text, "\"" + k + "\"\\s*:"))
-                {
-                    // a game's file only lists settings that were ever changed in it: add a missing one
-                    int end = text.LastIndexOf('}');
-                    if (end > 0 && !want.Contains("|"))
-                    {
-                        bool plain = Regex.IsMatch(want, @"^(-?\d+(\.\d+)?|true|false)$");
-                        string add1 = "\"" + kv.Key + "\":" + (plain ? want : "\"" + want + "\"");
-                        string head = text.Substring(0, end).TrimEnd();
-                        text = head + (head.EndsWith("{") ? "" : ",") + add1 + text.Substring(end);
-                        changed++;
-                        continue;
-                    }
-                }
-                foreach (var pat in pats)
-                    text = Regex.Replace(text, pat, m =>
-                    {
-                        found++;
-                        string old = m.Groups[2].Value.Trim(), val = PickValue(want, old, m.Groups[3].Value);
-                        if (val == null || string.Equals(old, val, StringComparison.OrdinalIgnoreCase)) return m.Value;
-                        changed++;
-                        return m.Groups[1].Value + val + m.Groups[3].Value;
-                    }, RegexOptions.Multiline | RegexOptions.IgnoreCase);
-            }
-            present = found + changed;
-            if (changed > 0)
-            {
-                string tmp = path + ".tmp";
                 File.WriteAllText(tmp, text, enc);
                 File.Replace(tmp, path, null);
                 // check it really stuck: read the file back and compare with what was written
                 string back; using (var r2 = new StreamReader(path, enc, true)) back = r2.ReadToEnd();
                 if (back != text) throw new IOException("the file didn't keep the change (is the game still open?)");
             }
-            if ((attr & FileAttributes.ReadOnly) != 0) File.SetAttributes(path, attr);   // a file you locked stays locked
-            return changed;
+            finally
+            {
+                if (locked) { try { File.SetAttributes(path, attr); } catch { } }   // a file you locked stays locked
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
+
+        // The text with a setting added that isn't in it, for the games that leave out what was never changed. null: not one of those.
+        static string AddLine(string text, int kind, string key, string want)
+        {
+            if (want.Contains("|")) return null;
+            if (kind == 7)   // json
+            {
+                int end = text.LastIndexOf('}');
+                if (end <= 0 || Regex.IsMatch(text, "\"" + Regex.Escape(key) + "\"\\s*:", RegexOptions.IgnoreCase)) return null;
+                bool plain = Regex.IsMatch(want, @"^(-?\d+(\.\d+)?|true|false)$");
+                string head = text.Substring(0, end).TrimEnd();
+                return head + (head.EndsWith("{") ? "" : ",") + "\"" + key + "\":" + (plain ? want : "\"" + want + "\"") + text.Substring(end);
+            }
+            if (kind == 9)   // Warframe: in its own part of the file, among the other Graphics lines (the game keeps them in the order of the alphabet)
+            {
+                var part = Regex.Match(text, @"^\[Windows_Config,[^\]\r\n]*\][ \t]*\r?\n", RegexOptions.Multiline);
+                if (!part.Success) return null;
+                string nl = part.Value.EndsWith("\r\n") ? "\r\n" : "\n";
+                int at = -1, end = part.Index + part.Length;
+                for (int i = end; i < text.Length; )
+                {
+                    int e = text.IndexOf('\n', i), next = e < 0 ? text.Length : e + 1;
+                    string line = text.Substring(i, next - i).Trim();
+                    if (line.StartsWith("[")) break;
+                    bool g = line.StartsWith("Graphics.");
+                    if (g && at < 0) at = i;   // before the first of them...
+                    if (g && string.CompareOrdinal(line, key + "=") < 0) at = next;   // ...or after the last one that comes earlier
+                    if (line.Length > 0) end = next;
+                    i = next;
+                }
+                if (at < 0) at = end;
+                return text.Substring(0, at) + (text[at - 1] == '\n' ? "" : nl) + key + "=" + want + nl + text.Substring(at);
+            }
+            return null;
+        }
+        // ...and taken out again, while it still says what Axiontune put there.
+        static string RemoveLine(string text, int kind, string key, string val)
+        {
+            string k = Regex.Escape(key), v = Regex.Escape(val);
+            if (kind == 9) return new Regex("^" + k + "=" + v + @"[ \t]*(\r?\n|$)", RegexOptions.Multiline).Replace(text, "", 1);
+            if (kind != 7) return text;
+            string item = "\"" + k + "\"\\s*:\\s*(\"" + v + "\"|" + v + "(?=\\s*[,}]))";
+            var after = new Regex(@"\s*,\s*" + item);
+            return after.IsMatch(text) ? after.Replace(text, "", 1) : new Regex(item + @"\s*,?\s*").Replace(text, "", 1);
+        }
+
+        // What Axiontune changed in games' settings files: file, setting, which line of it ("0:0" = first pattern, first line; "+" = the line was
+        // added), what it said, what Axiontune set. Put back undoes exactly that, so what the person or the game changed since then stays.
+        // A record, not a setting: it stays out of the settings backup (.rec).
+        static readonly object setLock = new object();
+        static string SetFile { get { return Path.Combine(Store.DataDir, "gameset.rec"); } }
+        static List<string[]> SetRecs()
+        {
+            try
+            {
+                if (File.Exists(SetFile))
+                    return File.ReadAllLines(SetFile).Select(l => l.Split('\t').Select(p => Uri.UnescapeDataString(p)).ToArray())
+                        .Where(r => r.Length == 5 && !r.Any(p => p.Length > 1000 || p.IndexOfAny(new[] { '\r', '\n' }) >= 0)).ToList();
+            }
+            catch { }
+            return new List<string[]>();
+        }
+        static void SaveSetRecs(List<string[]> recs)
+        {
+            Directory.CreateDirectory(Store.DataDir);
+            File.WriteAllLines(SetFile, recs.Select(r => string.Join("\t", r.Select(p => Uri.EscapeDataString(p)).ToArray())).ToArray());
+        }
+        static bool SamePath(string a, string b) { return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+
+        // Axiontune before 2.0.153 kept a copy of the whole file but not what it changed: that is every setting it sets that the copy has differently.
+        static List<string[]> FromBackup(string path, int kind, List<KeyValuePair<string, string>> rules, string now)
+        {
+            var res = new List<string[]>();
+            Encoding e; string then = ReadConfig(path + ".axiontune-backup", out e);
+            foreach (var kv in rules)
+            {
+                var pats = PatternsFor(kind, kv.Key);
+                bool had = false, added = false;
+                for (int p = 0; p < pats.Count; p++)
+                {
+                    var a = Regex.Matches(then, pats[p], LineOpts); var b = Regex.Matches(now, pats[p], LineOpts);
+                    if (a.Count > 0) had = true;
+                    if (b.Count == 1 && b[0].Groups[2].Value.Trim() == kv.Value) added = true;
+                    if (a.Count != b.Count) continue;
+                    for (int i = 0; i < a.Count; i++)
+                    {
+                        string was = a[i].Groups[2].Value, isNow = b[i].Groups[2].Value.Trim();
+                        if (string.Equals(was.Trim(), isNow, StringComparison.OrdinalIgnoreCase)) continue;
+                        // Warframe: those versions could only set these two, the rest are the person's own changes
+                        if (kind == 9 && (isNow != kv.Value || kv.Key != "Graphics.GPUParticlesQuality" && kv.Key != "Graphics.LimitShadowmapsUpdates")) continue;
+                        res.Add(new[] { path, kv.Key, p + ":" + i, was, isNow });
+                    }
+                }
+                if (kind == 7 && !had && added) res.Add(new[] { path, kv.Key, "+", "", kv.Value });
+            }
+            return res;
         }
 
         // A value can list choices ("Off|Low"). When the line says which values it takes (Call of Duty's "// one of [..]"),
@@ -35186,8 +35350,8 @@ namespace MouseSettingsApp
             }
             else if (f == "ee.cfg")
             {
-                kind = 2;   // Warframe: Graphics.Key=Value lines (only settings already in the file are touched)
-                add("Graphics.VSync", "0|false");
+                kind = 9;   // Warframe: Graphics.Key=Value lines (names seen in a real file; what is at its default isn't in there, so it is added)
+                add("Graphics.VSyncMode", "VSM_NEVER_SYNC"); add("Graphics.EnableMotionBlur", "0"); add("Graphics.EnableDOF", "0"); add("Graphics.EnableGrain", "0");
                 if (s.Tier <= 1) { add("Graphics.GPUParticlesQuality", "GPQ_LOW"); add("Graphics.LimitShadowmapsUpdates", "1"); }
             }
             else if (f == "options.txt")
@@ -35272,15 +35436,46 @@ namespace MouseSettingsApp
             set.Sort(StringComparer.OrdinalIgnoreCase);
             return set;
         }
-        public static void RestoreUnreal(string path)
+        // Puts back what Axiontune changed in a game's file, setting by setting: not the whole old file, so keys, sound, sensitivity and
+        // whatever else was changed since then stays as it is. Returns how many settings.
+        public static int RestoreUnreal(string path, Setup s)
         {
             string backup = path + ".axiontune-backup";
-            // a locked (read-only) file can't be written over or deleted, and its copy is locked too
-            var attr = File.GetAttributes(backup);
-            foreach (var f in new[] { path, backup }) if (File.Exists(f)) File.SetAttributes(f, File.GetAttributes(f) & ~FileAttributes.ReadOnly);
-            File.Copy(backup, path, true);
-            File.Delete(backup);
-            File.SetAttributes(path, attr);
+            int n = 0;
+            if (!File.Exists(backup)) return 0;
+            lock (setLock)
+            {
+                var all = SetRecs();
+                var mine = all.Where(r => SamePath(r[0], path)).ToList();
+                if (File.Exists(path))
+                {
+                    int kind; var rules = RulesFor(path, s ?? new Setup(), out kind);
+                    Encoding enc; string before = ReadConfig(path, out enc), text = before;
+                    if (mine.Count == 0) mine = FromBackup(path, kind, rules, before);
+                    for (int i = mine.Count - 1; i >= 0; i--)
+                    {
+                        var r = mine[i];
+                        if (r[2] == "+") { string less = RemoveLine(text, kind, r[1], r[4]); if (less != text) { text = less; n++; } continue; }
+                        var at = Regex.Match(r[2], @"^(\d):(\d{1,4})$");
+                        var pats = PatternsFor(kind, r[1]);
+                        int p = at.Success ? int.Parse(at.Groups[1].Value) : -1, want = at.Success ? int.Parse(at.Groups[2].Value) : -1, line = 0;
+                        if (p < 0 || p >= pats.Count) continue;
+                        text = Regex.Replace(text, pats[p], m =>
+                        {
+                            // only while it still says what Axiontune set: a value changed since then is the person's
+                            if (line++ != want || !string.Equals(m.Groups[2].Value.Trim(), r[4], StringComparison.OrdinalIgnoreCase)) return m.Value;
+                            n++;
+                            return m.Groups[1].Value + r[3] + m.Groups[3].Value;
+                        }, LineOpts);
+                    }
+                    if (text != before) WriteConfig(path, text, enc);
+                }
+                else { File.Copy(backup, path); n++; }   // the game's file is gone: the copy is the only one left
+                if (all.RemoveAll(r => SamePath(r[0], path)) > 0) SaveSetRecs(all);
+                File.SetAttributes(backup, File.GetAttributes(backup) & ~FileAttributes.ReadOnly);   // the copy of a locked file is locked too
+                File.Delete(backup);
+            }
+            return n;
         }
 
         // ---- the advice
@@ -35991,6 +36186,7 @@ namespace MouseSettingsApp
         GameList list;
         TierBadge badge;
         HashSet<string> waiting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // games Axiontune can set once they have been played
+        HashSet<string> handled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // set for this PC, also when there was nothing to change
         bool rescanning;
         Action afterRescan;
         string Game { get { return pick.SelectedIndex <= 0 ? null : (string)pick.SelectedItem; } }
@@ -36019,7 +36215,7 @@ namespace MouseSettingsApp
                 // Your games: a tile for each, with what Axiontune can do for it
                 var gc = new CardPanel { Bounds = new Rectangle(0, 190, 662, 372), Title = "Your games" };
                 list = new GameList { Bounds = new Rectangle(12, 38, 638, 214) };
-                list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : waiting.Contains(g) ? 0 : 4) : GameAdvisor.HasBackup(path) ? 2 : 1; };
+                list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : waiting.Contains(g) ? 0 : 4) : GameAdvisor.HasBackup(path) || handled.Contains(g) ? 2 : 1; };
                 list.Picked += i => { if (i + 1 < pick.Items.Count) pick.SelectedIndex = i + 1; };
                 pick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false };   // keeps the picked game; not shown
                 text = new TextBox { Location = new Point(12, 260), Size = new Size(638, 114), Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = Ui.Small, BackColor = Ui.Page, ForeColor = Ui.Text };
@@ -36230,10 +36426,11 @@ namespace MouseSettingsApp
         {
             if (embedded)
             {
-                bool launchAny = s != null && list != null && GameAdvisor.LaunchTargets(list.Names, s).Count > 0;
+                bool launchAny = s != null && list != null && GameAdvisor.LaunchTargets(list.Names, s).Count > 0, auto = false;
+                try { auto = Store.GameAuto; handled = auto ? Store.GameAutoDone : new HashSet<string>(StringComparer.OrdinalIgnoreCase); } catch { }
                 bool any = s != null && (configs.Count > 0 || waiting.Count > 0 || launchAny);
                 apply.Enabled = any;
-                undo.Enabled = configs.Values.Any(GameAdvisor.HasBackup) || Store.LaunchSet.Count > 0;
+                undo.Enabled = auto || configs.Values.Any(GameAdvisor.HasBackup) || Store.LaunchSet.Count > 0;
                 if (string.IsNullOrEmpty(note.Text) || !any)
                     note.Text = s == null ? "Looking for your games..." : any ? "Close your games first: they save their own settings when they quit." : "None of your games can be set by Axiontune: click one for the settings to pick in its menu.";
                 if (list != null) list.Invalidate();
@@ -36300,6 +36497,7 @@ namespace MouseSettingsApp
             if (open != null) { note.Text = "Close " + open + " first: a game saves its own settings over these when it quits."; return; }
             string names = string.Join(", ", can.Take(6).ToArray()) + (can.Count > 6 ? " and " + (can.Count - 6) + " more" : "");
             string lnames = string.Join(", ", launch.Keys.Take(6).ToArray()) + (launch.Count > 6 ? " and " + (launch.Count - 6) + " more" : "");
+            note.Text = ""; ShowButtons();   // not "Checking..." any more, also after Cancel
             string ask = (can.Count > 0 ? "Set the graphics of " + can.Count + " game" + (can.Count == 1 ? "" : "s") + " for this PC?\n\n" + names + "\n\n" : "")
                 + (launch.Count > 0 ? (can.Count > 0 ? "Also set launch options in " + lw + " for:\n" : "Set launch options in " + lw + " for:\n") + lnames + "\n(This needs " + lw + " to be closed, tray icon too: if " + (two ? "they are" : "it is") + " open, Axiontune does it once you close " + (two ? "them" : "it") + ". An option you already have there is never changed.)\n\n" : "")
                 + "Close your games first. Axiontune keeps a copy of each settings file, so Put back all undoes it.\n\nGames you add later are set the same way by themselves, until you press Put back all.";
@@ -36323,9 +36521,9 @@ namespace MouseSettingsApp
             try
             {
                 // these are handled now: new games are set by themselves from here on
-                var handled = Store.GameAutoDone;
-                foreach (var g in can) if (!failed.Contains(g) && !empty.Contains(g)) handled.Add(g);
-                Store.GameAutoDone = handled;
+                var set = Store.GameAutoDone;
+                foreach (var g in can) if (!failed.Contains(g) && !empty.Contains(g)) set.Add(g);
+                Store.GameAutoDone = set;
                 Store.GameAuto = true;
             }
             catch { }
@@ -36342,7 +36540,7 @@ namespace MouseSettingsApp
                 {
                     if (lr.Waiting.Count > 0) parts.Add(full ? "Close " + lr.OpenNames + ": " + Few(lr.Waiting) + (lr.Waiting.Count == 1 ? " gets" : " get") + " launch options once " + (lr.SteamOpen && lr.EaOpen ? "they are" : "it is") + " closed." : "Close " + lr.OpenNames + " for " + Games(lr.Waiting.Count) + ".");
                     if (lr.Set.Count > 0) parts.Add("Launch options set in " + lr.SetNames + " for " + (full ? Few(lr.Set) : Games(lr.Set.Count)) + ".");
-                    if (lr.Same.Count > 0) parts.Add(lr.Same.Count + " already had them.");
+                    if (lr.Same.Count > 0) parts.Add(lr.Same.Count + (lr.Same.Count == 1 ? " already has" : " already have") + " launch options.");
                     if (lr.Alone.Count > 0) parts.Add((full ? Few(lr.Alone) : Games(lr.Alone.Count)) + (lr.Alone.Count == 1 ? " keeps its" : " keep their") + " own launch options.");
                     if (lr.SteamFailed) parts.Add("Couldn't change Steam's file.");
                     if (lr.EaFailed) parts.Add("Couldn't change the EA app's file.");
@@ -36359,10 +36557,11 @@ namespace MouseSettingsApp
         void UndoAll()
         {
             int n = 0;
+            var stuck = new List<string>();
             foreach (var kv in configs)
             {
                 if (!GameAdvisor.HasBackup(kv.Value)) continue;
-                try { GameAdvisor.RestoreUnreal(kv.Value); n++; } catch { }
+                try { if (GameAdvisor.RestoreUnreal(kv.Value, s) > 0) n++; } catch { stuck.Add(kv.Key); }
             }
             try { Store.GameAuto = false; } catch { }   // put back means put back: new games are left alone again
             string open = null, where = null; int ln = 0;
@@ -36372,7 +36571,8 @@ namespace MouseSettingsApp
             if (n > 0) back.Add(n + " game" + (n == 1 ? "" : "s"));
             if (ln > 0) back.Add(ln + " launch option" + (ln == 1 ? "" : "s") + " in " + where);
             string backText = "Put back: " + string.Join(" and ", back.ToArray()) + ".";
-            if (back.Count == 0) Say(open != null ? "Close " + open + ", then press Put back all again to put " + (open.Contains(" and ") ? "their" : "its") + " launch options back." : "Nothing to put back.");
+            if (stuck.Count > 0) Say("Couldn't put back " + Few(stuck) + " (is it open?)." + (back.Count > 0 ? " " + backText : ""), "Couldn't put back " + Games(stuck.Count) + " (is it open?).");
+            else if (back.Count == 0) Say(open != null ? "Close " + open + ", then press Put back all again to put " + (open.Contains(" and ") ? "their" : "its") + " launch options back." : "Nothing to put back. New games are left alone.");
             else Say(backText + (open != null ? " Close " + open + " and press again for the rest." : " New games are left alone."), backText);
             ShowAdvice();
             ShowButtons();
@@ -36384,8 +36584,8 @@ namespace MouseSettingsApp
             if (g == null || !configs.TryGetValue(g, out path) || !GameAdvisor.HasBackup(path)) return;
             try
             {
-                GameAdvisor.RestoreUnreal(path); note.Text = g + "'s settings are back the way they were.";
-                var handled = Store.GameAutoDone; handled.Add(g); Store.GameAutoDone = handled;   // a game you put back isn't set again by itself
+                GameAdvisor.RestoreUnreal(path, s); note.Text = g + "'s settings are back the way they were.";
+                var set = Store.GameAutoDone; set.Add(g); Store.GameAutoDone = set;   // a game you put back isn't set again by itself
             }
             catch (Exception ex) { note.Text = "Couldn't put it back: " + ex.Message; }
             undo.Enabled = false;

@@ -1,6 +1,6 @@
-version=2.0.152
-notes=New Find problems tab (under Your PC): it checks your PC for what holds games back, like a full drive, junk files, a slow monitor setting, a missing paging file or a failing drive, and fixes what it can in one click.
-Axiontune.cs=8b3957fa84c1b057709351ca8626f79495a163a0719c3689ec5af60072458f3b
+version=2.0.153
+notes=Game settings: Put back all now undoes only what Axiontune changed, so your keys, sound and other changes stay. Warframe can be set for your PC too. The user count started over, because our own test runs were in it.
+Axiontune.cs=9bcef895294ef5bfa363d199e547bca912b74329241686049a161f2091d3e884
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=d56b72c09c23b160800c24576165a9a378a4dd28fe031221e0ecd32ed2262042
+Axiontune.cs.gz=15d88e3a3dcab4c4e3fc1bcb9bbd12d47d6b98d1753f951535710fb64bbb4ad2
