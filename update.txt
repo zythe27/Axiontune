@@ -1,6 +1,6 @@
-version=2.0.153
-notes=Game settings: Put back all now undoes only what Axiontune changed, so your keys, sound and other changes stay. Warframe can be set for your PC too. The user count started over, because our own test runs were in it.
-Axiontune.cs=9bcef895294ef5bfa363d199e547bca912b74329241686049a161f2091d3e884
+version=2.0.154
+notes=Apps: Auto: Gaming while you play now notices any game Windows has seen on your PC, like Warframe, not just 22 of them. Game settings: missing games show up with their right names, and a touchpad scrolls the list.
+Axiontune.cs=dbc2c8c60c7f11fd8b4d9bf62b0e16bed490298e49c986ed93122c91cb1d23b1
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=15d88e3a3dcab4c4e3fc1bcb9bbd12d47d6b98d1753f951535710fb64bbb4ad2
+Axiontune.cs.gz=2e6bd7b5f83055b794c6a5607dd3943895b443965a4a2255dbaeeac4fe16fa19

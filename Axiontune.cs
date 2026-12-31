@@ -6779,7 +6779,11 @@ namespace MouseSettingsApp
         // The name of a game that's open now, or null. Axiontune only looks at process names, never inside a game.
         public static string OpenGame()
         {
-            foreach (var g in Games) { try { if (Running(g)) return g.Name; } catch { } }
+            var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try { foreach (var p in Process.GetProcesses()) { try { open.Add(p.ProcessName); } catch { } p.Dispose(); } } catch { }
+            foreach (var g in Games) if (g.Exes.Any(e => open.Contains(Path.GetFileNameWithoutExtension(e)))) return g.Name;
+            if (open.Contains("Warframe.x64")) return "Warframe";
+            foreach (var kv in GameAdvisor.PlayedNames()) if (open.Contains(kv.Key)) return kv.Value;   // any other game this PC has run
             return null;
         }
 
@@ -26956,7 +26960,7 @@ namespace MouseSettingsApp
         {
             int m = 0;
             try { m = Store.AppMode; } catch { }
-            return m == 1 ? "Gaming mode" : m == 2 ? "Auto: gaming while you play" : "Normal use";
+            return m == 1 ? "Gaming mode" : m == 2 ? "Auto while you play" : "Normal use";
         }
 
         HashSet<string> AppPicked()
@@ -33180,9 +33184,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.153";
+        public const string Version = "2.0.154";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Game settings: Put back all now undoes only what Axiontune changed, so your keys, sound and other changes stay. Warframe can be set for your PC too. The user count started over, because our own test runs were in it.";
+        public const string WhatsNew = "Apps: Auto: Gaming while you play now notices any game Windows has seen on your PC, like Warframe, not just 22 of them. Game settings: missing games show up with their right names, and a touchpad scrolls the list.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -34475,13 +34479,13 @@ namespace MouseSettingsApp
         public static List<string> InstalledGames(bool deep = false)
         {
             var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (deep) { try { foreach (var n in DeepGames()) names.Add(n); } catch { } }   // "Find missing games": also look in every launcher's own records and game folders
             var steam = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             try { foreach (var n in SteamGames()) { names.Add(n); steam.Add(n.Trim()); } } catch { }
             try { foreach (var n in EpicGames()) names.Add(n); } catch { }
             try { foreach (var gm in GameNet.Games) if (gm.Paths.Any(IsReal)) names.Add(gm.Name); } catch { }
             try { foreach (var n in WindowsGameList()) names.Add(n); } catch { }
             try { foreach (var n in OtherGames()) names.Add(n); } catch { }
+            if (deep) { try { foreach (var n in DeepGames(names)) names.Add(n); } catch { } }   // "Find missing games": also look in every launcher's own records and game folders
             // the same game from two places shows once: "VALORANT" and "Valorant", "Tom Clancy's Rainbow Six® Siege" and
             // "Rainbow Six Siege", "Overwatch" and "Overwatch 2" (Steam, the launcher and Windows' app list all name it)
             var kept = new List<KeyValuePair<string, string>>();
@@ -34498,7 +34502,7 @@ namespace MouseSettingsApp
             return kept.Select(x => x.Key).ToList();
         }
 
-        static readonly Regex NotAGame = new Regex(@"\bapi\b|riotgamesapi|\bservices?\b|helper|overlay|anti-?cheat|crash|^social club|^ea desktop|^ea app|^ea$|^ea (launcher|play|games? launcher)|^origin$|^origin\b.*(client|launcher)|ubisoft connect|^uplay|epic games launcher|gog galaxy|galaxy client|battle\.net|rockstar games launcher|riot client|^steam$|social club|wallpaper|rockstar games launcher|redistribut|runtime|framework|visual c\+\+|\.net\b|physx|nvidia|geforce|\bdriver|updater|installer|uninstall|bug ?report|crash ?(report|handler)|soundtrack|\bost$|artbook|dedicated server|\bsdk\b|authoring|\bmod tools?\b|workshop tools|benchmark|^obs\b|discord|\bvr (tools|runtime)|oculus|openxr|^steam$|shader|riot client|^riot\b|vanguard|launcher|battle\.net|^ea app$|ubisoft connect|epic games|^xbox\b|gamesave|easyanticheat|battleye|^directx|^vc_?redist|wallpaper engine", RegexOptions.IgnoreCase);
+        static readonly Regex NotAGame = new Regex(@"\bapi\b|riotgamesapi|\bservices?\b|helper|overlay|anti-?cheat|^social club|^ea desktop|^ea app|^ea$|^ea (launcher|play|games? launcher)|^origin$|^origin\b.*(client|launcher)|ubisoft connect|^uplay|epic games launcher|gog galaxy|galaxy client|battle\.net|rockstar games launcher|riot client|^steam$|social club|wallpaper|rockstar games launcher|redistribut|runtime|framework|visual c\+\+|\.net\b|physx|nvidia|geforce|\b(graphics|display|audio|sound|chipset|network|usb|printer|controller|mouse|keyboard|amd|intel|realtek) drivers?\b|\bdrivers? (update|updater|install|installer|package|pack|booster|easy|support|software)|updater|installer|uninstall|bug ?report|crash ?(report|handler|pad|dump|send|catch|upload|monitor|service|client)|soundtrack|\bost$|artbook|dedicated server|\bsdk\b|authoring|\bmod tools?\b|workshop tools|benchmark|^obs\b|discord|\bvr (tools|runtime)|oculus|openxr|^steam$|shader|riot client|^riot( games| vanguard)?$|^vanguard$|launcher|battle\.net|^ea app$|ubisoft connect|epic games|^xbox\b|gamesave|easyanticheat|battleye|^directx|^vc_?redist|wallpaper engine", RegexOptions.IgnoreCase);
 
         // A game's name boiled down for matching: no symbols, case, publisher prefix or edition words.
         public static string GameKey(string name)
@@ -34509,7 +34513,7 @@ namespace MouseSettingsApp
             return Regex.Replace(n, "[^a-z0-9]", "");
         }
 
-        static readonly Regex NotGame = new Regex(@"redistributable|steamworks|proton|steamvr|steam linux|wallpaper engine|soundtrack|dedicated server|\bsdk\b|benchmark|\btools?\b$|unreal engine|launcher", RegexOptions.IgnoreCase);
+        static readonly Regex NotGame = new Regex(@"redistributable|steamworks|^proton( ([\d.-]+|experimental|hotfix|next|easyanticheat|battleye)\b.*)?$|steamvr|steam linux|wallpaper engine|soundtrack|dedicated server|\bsdk\b|benchmark|\btools?\b$|unreal engine|launcher", RegexOptions.IgnoreCase);
 
         static IEnumerable<string> SteamGames()
         {
@@ -34573,7 +34577,7 @@ namespace MouseSettingsApp
             }
             catch { }
             var pub = new Regex(@"blizzard|riot games|electronic arts|^ea\b|ubisoft|activision|rockstar|bethesda|valve|bungie|krafton|bandai|capcom|square enix|cd projekt|2k|take-two|sega|epic games, inc|mihoyo|hoyoverse|wargaming|respawn", RegexOptions.IgnoreCase);
-            var notApp = new Regex(@"launcher|battle\.net$|^ea app$|^ea$|connect$|client$|overlay|anti-?cheat|vanguard|easyanticheat|battleye|redistributable|update|helper|uninstall", RegexOptions.IgnoreCase);
+            var notApp = new Regex(@"launcher|battle\.net$|^ea app$|^ea$|connect$|client$|overlay|anti-?cheat|^(riot )?vanguard$|easyanticheat|battleye|redistributable|update|helper|uninstall", RegexOptions.IgnoreCase);
             foreach (var hive in new[] { Registry.LocalMachine, Registry.CurrentUser })
                 foreach (var path in new[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall" })
                 {
@@ -34599,7 +34603,7 @@ namespace MouseSettingsApp
 
         // A game counts as installed only when its program file is really on disk: a folder alone is not enough (launchers leave
         // empty shells, uninstalled games leave settings behind, Windows keeps entries for games that were removed).
-        static readonly Regex NotTheGameExe = new Regex(@"unins|crash|vc_?redist|dxsetup|setup|redist|handler|report|helper|installer|^bootstrap|eac|easyanticheat|battleye", RegexOptions.IgnoreCase);
+        static readonly Regex NotTheGameExe = new Regex(@"unins|crash[ _-]?(report|handler|pad|dump|send|catch|upload|monitor|service|client|rpt|proxy|msg|mail|log|info|tool|diag)|crash$|vc_?redist|dxsetup|setup|redist|handler|report|helper|installer|^bootstrap|^eac([^a-z]|launcher|$)|[ _-]eac\b|easyanticheat|battleye", RegexOptions.IgnoreCase);
         static bool ExeIn(string dir)
         {
             try
@@ -34634,6 +34638,12 @@ namespace MouseSettingsApp
             string[] lib = { "common", "epic games", "games", "xboxgames", "gog games", "ea games", "riot games", "origin games" };
             for (int i = parts.Count - 2; i >= 1; i--)
                 if (lib.Contains(parts[i - 1].ToLowerInvariant()) && !Regex.IsMatch(parts[i], @"^(launcher|common files)$", RegexOptions.IgnoreCase)) return parts[i];
+            // a Microsoft Store game's folder is a package name ("Microsoft.624F8B84B80_3.1.0.0_x64__8wekyb3d8bbwe"): its program says more
+            if (parts.Any(x => Regex.IsMatch(x, @"^[\w.-]+_[\d.]+_\w+_[\w~]*_[a-z0-9]{13}$", RegexOptions.IgnoreCase)))
+            {
+                if (Regex.IsMatch(file, "helper|launch|handler|crash|^(game|client|app|main|start|play)$", RegexOptions.IgnoreCase)) return null;
+                return Regex.Replace(Regex.Replace(file, @"([-_. ](win64|wingdk|shipping|windows|x64|gdk|uwp|final))+$", "", RegexOptions.IgnoreCase), "([a-z])([A-Z0-9])", "$1 $2").Replace('_', ' ').Trim();
+            }
             var generic = new Regex(@"^(bin\d*|binaries|win(dows)?(64|32)?|x64|x86|retail|_retail_|release|shipping|game|client|app|application|downloaded|versions?|version-.*|multiexe|program files.*|runtime)$", RegexOptions.IgnoreCase);
             for (int i = parts.Count - 2; i >= 1; i--)
             {
@@ -34646,9 +34656,11 @@ namespace MouseSettingsApp
 
         // "Find missing games": looks wider than the normal check, on any PC and with nothing assumed. Launchers' own records
         // (Ubisoft Connect, EA app, Riot, Warframe) plus every game folder in the usual library places on every fixed drive.
-        static IEnumerable<string> DeepGames()
+        static IEnumerable<string> DeepGames(IEnumerable<string> found)
         {
             var list = new List<string>();
+            var have = new HashSet<string>(found.Select(GameKey));   // a folder that belongs to one of these is not a new game
+            Func<string, bool> named = dir => { lock (GameDirs) return GameDirs.Any(kv => have.Contains(kv.Key) && kv.Value.Any(v => v.TrimEnd('\\', '/').Equals(dir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))); };
             foreach (var hive in new[] { RegistryView.Registry64, RegistryView.Registry32 })
             {
                 // Ubisoft Connect: one key per installed game, with its folder
@@ -34661,7 +34673,7 @@ namespace MouseSettingsApp
                                 using (var gk = k.OpenSubKey(id))
                                 {
                                     string dir = gk == null ? null : gk.GetValue("InstallDir") as string;
-                                    if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir)) list.Add(Path.GetFileName(dir.TrimEnd('\\', '/')));
+                                    if (!string.IsNullOrEmpty(dir) && ExeIn(dir) && !named(dir)) { string n = Path.GetFileName(dir.TrimEnd('\\', '/')); list.Add(n); NoteDir(n, dir); }
                                 }
                 }
                 catch { }
@@ -34670,7 +34682,13 @@ namespace MouseSettingsApp
                 {
                     using (var bk = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, hive))
                     using (var k = bk.OpenSubKey(@"SOFTWARE\EA Games"))
-                        if (k != null) foreach (var n in k.GetSubKeyNames()) list.Add(n);
+                        if (k != null)
+                            foreach (var n in k.GetSubKeyNames())
+                                using (var gk = k.OpenSubKey(n))
+                                {
+                                    string dir = gk == null ? null : gk.GetValue("Install Dir") as string;
+                                    if (string.IsNullOrEmpty(dir) || ExeIn(dir)) { list.Add(n); NoteDir(n, dir); }   // a removed game can leave its entry behind
+                                }
                 }
                 catch { }
             }
@@ -34696,7 +34714,9 @@ namespace MouseSettingsApp
                             if (skip.IsMatch(n)) continue;
                             bool hasExe = false;
                             try { hasExe = Directory.EnumerateFiles(dir, "*.exe", SearchOption.TopDirectoryOnly).Any() || Directory.EnumerateDirectories(dir).Any(sd => Directory.EnumerateFiles(sd, "*.exe").Any()); } catch { }
-                            if (hasExe) { list.Add(n); NoteDir(n, dir); }
+                            if (!hasExe || named(dir)) continue;
+                            if (Directory.Exists(Path.Combine(dir, ".egstore"))) n = EpicName(dir);
+                            list.Add(n); NoteDir(n, dir);
                         }
                     }
                 }
@@ -34710,7 +34730,12 @@ namespace MouseSettingsApp
         static readonly Dictionary<string, string> RunNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // program -> its game's name (looked up once)
         static IEnumerable<string> WindowsGameList()
         {
-            var list = new List<string>();
+            return WindowsPrograms().Select(p => p.Value).ToList();
+        }
+        // Every program in Windows' own game list, with the name Axiontune knows its game by.
+        static List<KeyValuePair<string, string>> WindowsPrograms()
+        {
+            var list = new List<KeyValuePair<string, string>>();
             using (var k = Registry.CurrentUser.OpenSubKey(@"System\GameConfigStore\Children"))
                 if (k != null)
                     foreach (var sub in k.GetSubKeyNames())
@@ -34721,7 +34746,7 @@ namespace MouseSettingsApp
                             string n;
                             lock (RunNames)
                                 if (!RunNames.TryGetValue(exe, out n)) { n = KnownNameOf(exe) ?? SteamNameOf(exe) ?? NameFromExe(exe); RunNames[exe] = n; NoteExe(n, exe); }
-                            if (!string.IsNullOrEmpty(n)) list.Add(n);
+                            if (!string.IsNullOrEmpty(n)) list.Add(new KeyValuePair<string, string>(exe, n));
                         }
             return list;
         }
@@ -34761,8 +34786,28 @@ namespace MouseSettingsApp
             return "";   // in a Steam library but not in any manifest: not a game Steam has installed
         }
 
+        // An Epic game's folder can be called "MarvelRivalsjKtnW" or "rocketleague": the game Axiontune knows by a program inside, else the folder's name with spaces.
+        static readonly Dictionary<string, string> EpicNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);   // folder -> name (looked up once)
+        static string EpicName(string dir)
+        {
+            lock (EpicNames)
+            {
+                string n;
+                if (EpicNames.TryGetValue(dir, out n)) return n;
+                try { n = Directory.EnumerateFiles(dir, "*.exe", SearchOption.AllDirectories).Take(200).Select(KnownNameOf).FirstOrDefault(x => x != null); } catch { }
+                return EpicNames[dir] = n ?? Regex.Replace(Path.GetFileName(dir), "([a-z])([A-Z0-9])", "$1 $2");
+            }
+        }
+
         static IEnumerable<string> EpicGames()
         {
+            // Epic's new launcher installs into <you>\Epic Games and keeps no list others can read; a folder with .egstore in it is one of its games
+            foreach (var d in SafeDirs(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Epic Games")))
+            {
+                if (!Directory.Exists(Path.Combine(d, ".egstore")) || !ExeIn(d)) continue;
+                string nm = EpicName(d);
+                if (!NotGame.IsMatch(nm)) { NoteDir(nm, d); yield return nm; }
+            }
             string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Epic\EpicGamesLauncher\Data\Manifests");
             if (!Directory.Exists(dir)) yield break;
             foreach (var f in Directory.GetFiles(dir, "*.item"))
@@ -34920,6 +34965,41 @@ namespace MouseSettingsApp
                 catch { }
             }
             return configs;
+        }
+
+        // The same list as process names (no .exe), for "is a game open?": without launchers, crash reporters and the apps on the Apps tab.
+        // Read again once a minute, never on the window's own thread (a sleeping hard drive can take seconds to answer).
+        static volatile List<KeyValuePair<string, string>> playedNames;
+        static int playedAt, playedBusy;
+        static readonly Regex NotTheGame = new Regex(@"launcher|^(client|start|main|app|play|javaw?|update\w*)$", RegexOptions.IgnoreCase);
+        public static List<KeyValuePair<string, string>> PlayedNames()
+        {
+            if ((playedNames == null || unchecked(Environment.TickCount - playedAt) > 60000) && Interlocked.CompareExchange(ref playedBusy, 1, 0) == 0)
+            {
+                if (SynchronizationContext.Current == null) ReadPlayed();
+                else ThreadPool.QueueUserWorkItem(_ => ReadPlayed());
+            }
+            return playedNames ?? new List<KeyValuePair<string, string>>();
+        }
+        static void ReadPlayed()
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            try
+            {
+                string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
+                foreach (var p in WindowsPrograms())
+                {
+                    string f = Path.GetFileNameWithoutExtension(p.Key), n = p.Value.Trim();
+                    if (NotGame.IsMatch(n) || NotAGame.IsMatch(n) || GameKey(n).Length == 0 || NotTheGame.IsMatch(f) || NotTheGameExe.IsMatch(f)
+                        || p.Key.StartsWith(win, StringComparison.OrdinalIgnoreCase)   // a part of Windows someone ticked as a game is always open
+                        || AppTune.Apps.Any(a => a.Exes.Contains(f, StringComparer.OrdinalIgnoreCase))) continue;
+                    list.Add(new KeyValuePair<string, string>(f, n.Length > 40 ? Regex.Replace(n.Substring(0, 37), @"\W+\w*$", "") + "..." : n));
+                }
+            }
+            catch { }
+            playedNames = list;
+            playedAt = Environment.TickCount;
+            Interlocked.Exchange(ref playedBusy, 0);
         }
 
         // Windows' list of games that have been run: noted again each time, so a game played since the page opened is known too.
@@ -36155,7 +36235,7 @@ namespace MouseSettingsApp
             else if (g.Contains("league of legends")) { t.Add("Frame rate cap: Uncapped or " + (s.Hz > 1 ? s.MaxHz * 2 + "" : "240")); t.Add("Wait for vertical sync: Off"); }
             else if (g.Contains("warframe")) { t.Add("Dynamic resolution / upscaling: " + (s.Tier >= 2 ? "Quality" : "Balanced")); t.Add("Particle quality: " + (s.Tier >= 2 ? "Medium" : "Low")); t.Add("Vertical sync: Off; frame limit: your refresh rate"); }
             else if (g.Contains("roblox")) { t.Add("Graphics mode: Manual, quality " + new[] { "3", "5", "7", "9" }[s.Tier]); }
-            else if (g.Contains("rust")) { t.Add("Graphics quality: " + new[] { "1", "2", "3", "4" }[s.Tier]); t.Add("Grass displacement and shadows: Off"); }
+            else if (Regex.IsMatch(g, @"^rust\b")) { t.Add("Graphics quality: " + new[] { "1", "2", "3", "4" }[s.Tier]); t.Add("Grass displacement and shadows: Off"); }
             else if (g.Contains("battlefield")) { t.Add("Future frame rendering: On"); t.Add("Terrain and mesh quality: Low"); }
             else if (g.Contains("deadlock")) { t.Add("Boost player contrast / Low latency: On"); }
             else if (g.Contains("dota")) { t.Add("Rendering API: Vulkan or DirectX 11, whichever runs smoother"); t.Add("Game screen render quality: " + new[] { "Low", "Medium", "High", "High" }[s.Tier]); t.Add("Vertical sync: Off"); }
@@ -36410,6 +36490,7 @@ namespace MouseSettingsApp
                 badge.Color = new[] { Color.FromArgb(234, 179, 8), Ui.Accent, Color.FromArgb(34, 197, 94), Color.FromArgb(168, 85, 247) }[Math.Max(0, Math.Min(3, s.Tier))];
                 badge.Invalidate();
                 list.Names = games;
+                list.Empty = "No games found. Play one, or press Find missing games.";
                 list.Selected = -1;
                 list.Invalidate();
             }
@@ -36432,7 +36513,7 @@ namespace MouseSettingsApp
                 apply.Enabled = any;
                 undo.Enabled = auto || configs.Values.Any(GameAdvisor.HasBackup) || Store.LaunchSet.Count > 0;
                 if (string.IsNullOrEmpty(note.Text) || !any)
-                    note.Text = s == null ? "Looking for your games..." : any ? "Close your games first: they save their own settings when they quit." : "None of your games can be set by Axiontune: click one for the settings to pick in its menu.";
+                    note.Text = s == null ? "Looking for your games..." : any ? "Close your games first: they save their own settings when they quit." : list != null && list.Names.Count == 0 ? "" : "None of your games can be set by Axiontune: click one for the settings to pick in its menu.";
                 if (list != null) list.Invalidate();
                 return;
             }
@@ -36598,8 +36679,9 @@ namespace MouseSettingsApp
         public List<string> Names = new List<string>();
         public Func<string, int> StateOf;   // 0 no settings file yet (play it once), 1 Axiontune can set it, 2 set (a backup is kept), 3 the game keeps them locked, 4 tips only
         public int Selected = -1;
+        public string Empty = "Looking for your games...";   // shown while there is no game to list
         public event Action<int> Picked;
-        int hover = -1, scroll;
+        int hover = -1, scroll, wheel;
 
         public GameList()
         {
@@ -36620,7 +36702,10 @@ namespace MouseSettingsApp
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             int max = Math.Max(0, ContentH - Height);
-            scroll = Math.Max(0, Math.Min(max, scroll - e.Delta / 120 * (TileH + Gap)));
+            if (wheel != 0 && Math.Sign(wheel) != Math.Sign(e.Delta)) wheel = 0;
+            wheel += e.Delta;
+            int rows = wheel / 120; wheel -= rows * 120;   // a touchpad or a smooth wheel sends small steps: they add up to a row
+            scroll = Math.Max(0, Math.Min(max, scroll - rows * (TileH + Gap)));
             Invalidate();
             base.OnMouseWheel(e);
         }
@@ -36641,10 +36726,11 @@ namespace MouseSettingsApp
             g.Clear(BackColor);
             if (Names.Count == 0)
             {
-                Ui.DrawText(g, "Looking for your games...", Ui.Small, ClientRectangle, Ui.Muted);
+                Ui.DrawText(g, Empty, Ui.Small, ClientRectangle, Ui.Muted);
                 return;
             }
             var good = Color.FromArgb(34, 197, 94);
+            scroll = Math.Max(0, Math.Min(scroll, ContentH - Height));   // fewer games than before: not scrolled past the end
             for (int i = 0; i < Names.Count; i++)
             {
                 var r = TileRect(i);
