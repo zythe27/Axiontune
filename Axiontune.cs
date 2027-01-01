@@ -3897,9 +3897,10 @@ namespace MouseSettingsApp
                     {
                         if (key == null) continue;
                         int n = 0;
+                        var here = PresentDevices.Of(cls[1]);   // not the driver of a device that was taken out
                         foreach (var sub in key.GetSubKeyNames())
                         {
-                            if (!Regex.IsMatch(sub, @"^\d{4}$")) continue;
+                            if (!Regex.IsMatch(sub, @"^\d{4}$") || here.Count > 0 && !here.Contains(sub)) continue;
                             using (var k = key.OpenSubKey(sub))
                             {
                                 if (k == null) continue;
@@ -6142,9 +6143,10 @@ namespace MouseSettingsApp
                 using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
                 {
                     if (cls == null) return list;
+                    var here = PresentDevices.Of(PresentDevices.Graphics);   // not a card that was taken out
                     foreach (var sub in cls.GetSubKeyNames())
                     {
-                        if (!Regex.IsMatch(sub, @"^\d{4}$")) continue;
+                        if (!Regex.IsMatch(sub, @"^\d{4}$") || here.Count > 0 && !here.Contains(sub)) continue;
                         try
                         {
                             using (var k = cls.OpenSubKey(sub))
@@ -15788,16 +15790,29 @@ namespace MouseSettingsApp
             }
             return total * 1000.0 / Math.Max(1, sw.ElapsedMilliseconds);
         }
-        // Is a GameSir controller (USB maker id 3537) plugged in?
+        // Is a GameSir controller (USB maker id 3537) plugged in? Windows keeps the entry of one that was unplugged, so it is asked about each.
+        // Remembered for 2 seconds: the controller page asks many times a second.
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)] static extern int CM_Locate_DevNodeW(out uint inst, string id, int flags);
+        static bool gsHere; static int gsAt; static bool gsAsked;
         public static bool GameSirPresent()
         {
+            if (gsAsked && unchecked((uint)(Environment.TickCount - gsAt)) < 2000) return gsHere;
+            bool here = false;
             try
             {
                 using (var k = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB"))
-                    if (k != null) foreach (var n in k.GetSubKeyNames()) if (n.StartsWith("VID_3537", StringComparison.OrdinalIgnoreCase)) return true;
+                    if (k != null)
+                        foreach (var n in k.GetSubKeyNames())
+                        {
+                            if (here || !n.StartsWith("VID_3537", StringComparison.OrdinalIgnoreCase)) continue;
+                            using (var dk = k.OpenSubKey(n))
+                                if (dk != null)
+                                    foreach (var inst in dk.GetSubKeyNames()) { uint h; if (CM_Locate_DevNodeW(out h, @"USB\" + n + @"\" + inst, 0) == 0) { here = true; break; } }
+                        }
             }
             catch { }
-            return false;
+            gsHere = here; gsAt = Environment.TickCount; gsAsked = true;
+            return here;
         }
     }
 
@@ -33184,9 +33199,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.154";
+        public const string Version = "2.0.155";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Apps: Auto: Gaming while you play now notices any game Windows has seen on your PC, like Warframe, not just 22 of them. Game settings: missing games show up with their right names, and a touchpad scrolls the list.";
+        public const string WhatsNew = "Game settings and Streaming: a graphics card you took out of the PC no longer counts, and older Radeon and Intel Arc cards get settings that fit them. Your PC: the driver list shows only what is in the PC now.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -34352,6 +34367,45 @@ namespace MouseSettingsApp
         class DoubleBufferedPanel : Panel { public DoubleBufferedPanel() { DoubleBuffered = true; ResizeRedraw = true; } }
     }
 
+    // Windows keeps the driver entry of a card or adapter that was taken out of the PC, so a list read straight from the registry can name
+    // hardware that is long gone (an old graphics card with more memory than the new one, for example). This says which entries belong to
+    // devices that are in the PC now. Empty when Windows doesn't say: then every entry counts, as before.
+    static class PresentDevices
+    {
+        public const string Graphics = "{4d36e968-e325-11ce-bfc1-08002be10318}";
+        [StructLayout(LayoutKind.Sequential)] struct DevInfo { public int cbSize; public Guid ClassGuid; public int DevInst; public IntPtr Reserved; }
+        [DllImport("setupapi.dll", EntryPoint = "SetupDiGetClassDevsW", CharSet = CharSet.Unicode)] static extern IntPtr GetClassDevs(ref Guid cls, IntPtr enumerator, IntPtr hwnd, uint flags);
+        [DllImport("setupapi.dll")] static extern bool SetupDiEnumDeviceInfo(IntPtr set, int index, ref DevInfo d);
+        [DllImport("setupapi.dll", EntryPoint = "SetupDiGetDeviceRegistryPropertyW")] static extern bool GetRegProp(IntPtr set, ref DevInfo d, uint prop, out uint type, byte[] buf, int size, out int required);
+
+        // The entries ("0000", "0001"...) under Control\Class\<cls> of the devices in this PC.
+        public static HashSet<string> Of(string cls)
+        {
+            var res = new HashSet<string>();
+            try
+            {
+                var g = new Guid(cls);
+                IntPtr set = GetClassDevs(ref g, IntPtr.Zero, IntPtr.Zero, 0x2);   // DIGCF_PRESENT
+                if (set == IntPtr.Zero || set == (IntPtr)(-1)) return res;
+                try
+                {
+                    var d = new DevInfo(); d.cbSize = Marshal.SizeOf(d);
+                    var buf = new byte[512];
+                    for (int i = 0; SetupDiEnumDeviceInfo(set, i, ref d); i++)
+                    {
+                        uint type; int req;
+                        if (!GetRegProp(set, ref d, 9, out type, buf, buf.Length, out req) || type != 1) continue;   // SPDRP_DRIVER, text: "{class}\0001"
+                        var m = Regex.Match(Encoding.Unicode.GetString(buf, 0, Math.Max(0, Math.Min(req, buf.Length))).TrimEnd('\0'), @"\\(\d{4})$");
+                        if (m.Success) res.Add(m.Groups[1].Value);
+                    }
+                }
+                finally { Hid.SetupDiDestroyDeviceInfoList(set); }
+            }
+            catch { }
+            return res;
+        }
+    }
+
     // Game settings for my PC (Optimization tab): reads this PC's graphics card, processor, memory and monitor, finds the
     // installed games (Steam, Epic, plus the games Axiontune knows from Game profiles), and shows the in-game settings
     // that suit this setup. It only reads: nothing in any game's files is changed.
@@ -34383,26 +34437,37 @@ namespace MouseSettingsApp
         class MEMSTATUS { public uint dwLength = 64, dwMemoryLoad; public ulong total, avail, pf, pfAvail, virt, virtAvail, ext; }
         [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx([In, Out] MEMSTATUS m);
 
+        static bool IsLaptop() { try { return (SystemInformation.PowerStatus.BatteryChargeStatus & BatteryChargeStatus.NoSystemBattery) == 0; } catch { return false; } }
+
+        // "Intel(R) Arc(TM) B580 Graphics" -> "intel arc b580 graphics"
+        static string PlainName(string name) { return Regex.Replace(Regex.Replace((name ?? "").ToLowerInvariant(), @"\((r|tm|c)\)", " "), @"\s+", " ").Trim(); }
+        // Dedicated Radeon cards without RX in the name. The same R5 to R9 names without a number are a processor's own graphics.
+        const string OldRadeon = @"radeon (pro (?!graphics)|vii\b)|\br[579] (m?\d{3}|fury|nano)";
+
         // A dedicated card (not the processor's built-in graphics): the one to rate.
         public static bool IsDiscrete(string name)
         {
-            string n = (name ?? "").ToLowerInvariant();
+            string n = PlainName(name);
             if (n.Contains("nvidia") || n.Contains("geforce") || n.Contains("quadro") || n.Contains("rtx") || n.Contains("gtx")) return true;
             if (n.Contains("intel")) return n.Contains("arc");
-            return Regex.IsMatch(n, @"\brx\b|radeon pro|radeon vii");
+            return Regex.IsMatch(n, @"\brx\b|" + OldRadeon);
         }
 
         public static Setup ReadSetup()
         {
             var s = new Setup();
-            // graphics card: the one with the most memory (a laptop's own chip loses to its gaming card)
+            // graphics card: the one with the most memory (a laptop's own chip loses to its gaming card). Only cards in the PC now count. A
+            // laptop can switch its gaming card off to save power, Windows then lists it as gone: that one still counts.
             try
             {
+                var here = PresentDevices.Of(PresentDevices.Graphics);
                 using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
                     if (cls != null)
-                        foreach (var sub in cls.GetSubKeyNames())
+                        foreach (var sub in cls.GetSubKeyNames().OrderBy(x => here.Contains(x) ? 0 : 1))
                         {
                             if (!Regex.IsMatch(sub, @"^\d{4}$")) continue;
+                            bool gone = here.Count > 0 && !here.Contains(sub);
+                            if (gone && !IsLaptop()) continue;
                             using (var k = cls.OpenSubKey(sub))
                             {
                                 if (k == null) continue;
@@ -34414,18 +34479,19 @@ namespace MouseSettingsApp
                                 else if (d is int) mem = (uint)(int)d; else if (d is byte[] && ((byte[])d).Length >= 4) mem = BitConverter.ToUInt32((byte[])d, 0);
                                 long mb = mem / (1024 * 1024);
                                 bool disc = IsDiscrete(name), haveDisc = !s.Gpu.StartsWith("Unknown") && IsDiscrete(s.Gpu);
+                                if (gone && (!disc || haveDisc)) continue;
                                 if (s.Gpu.StartsWith("Unknown") || (disc && !haveDisc) || (disc == haveDisc && mb > s.VramMb)) { s.Gpu = name.Trim(); s.VramMb = mb; }
                             }
                         }
             }
             catch { }
-            string g = s.Gpu.ToLowerInvariant();
+            string g = PlainName(s.Gpu);
             s.Nvidia = g.Contains("nvidia") || g.Contains("geforce") || g.Contains("rtx");
             s.Amd = !s.Nvidia && (g.Contains("amd") || g.Contains("radeon"));
             s.Intel = !s.Nvidia && !s.Amd && g.Contains("intel");
             s.Rtx = s.Nvidia && g.Contains("rtx");
             s.Arc = s.Intel && g.Contains("arc");
-            s.Integrated = (s.Intel && !s.Arc) || (s.Amd && !Regex.IsMatch(g, @"\brx\b|radeon pro|\d{4}\s*(xt|gre)?\b")) || s.VramMb > 0 && s.VramMb < 1500;
+            s.Integrated = (s.Intel && !s.Arc) || (s.Amd && !Regex.IsMatch(g, @"\brx\b|" + OldRadeon + @"|\d{4}\s*(xt|gre)?\b")) || s.VramMb > 0 && s.VramMb < 1500;
             try
             {
                 using (var k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))
@@ -34453,7 +34519,7 @@ namespace MouseSettingsApp
             int t;
             var m = Regex.Match(g, @"(rtx|gtx)\s*(\d{2})(\d{2})");               // NVIDIA: 4070 -> series 40, model 70
             var r = Regex.Match(g, @"rx\s*(\d)(\d)(\d)0");                        // AMD: 7800 -> gen 7, class 8
-            var a = Regex.Match(g, @"arc\s*[ab](\d)");                            // Intel Arc: A770 / B580
+            var a = Regex.Match(g, @"arc (pro )?([ab])(\d)");                     // Intel Arc: A770 / B580
             if (m.Success)
             {
                 int series = int.Parse(m.Groups[2].Value), model = int.Parse(m.Groups[3].Value);
@@ -34468,7 +34534,12 @@ namespace MouseSettingsApp
                 if (gen == 9 && cls == 0) t = cls9 >= 7 ? 3 : cls9 >= 6 ? 2 : 1;
             }
             else if (Regex.IsMatch(g, @"rx\s*[45]\d0\b")) t = Regex.IsMatch(g, @"rx\s*[45][789]0\b") ? 1 : 0;   // RX 470 to 590: 8 GB, but an older mid-range card
-            else if (a.Success) t = int.Parse(a.Groups[1].Value) >= 7 ? 2 : 1;
+            else if (a.Success)
+            {
+                int cls = int.Parse(a.Groups[3].Value);
+                t = a.Groups[2].Value == "b" ? (cls >= 5 ? 2 : 1) : cls >= 7 ? 2 : cls >= 5 ? 1 : 0;
+            }
+            else if (Regex.IsMatch(g, @"\br[579] (m?\d{3}|fury|nano)|\bhd \d{4}")) t = s.VramMb >= 3500 ? 1 : 0;   // Radeon R9 390 and older: lots of memory, but slow by now
             else t = s.VramMb >= 12000 ? 3 : s.VramMb >= 8000 ? 2 : s.VramMb >= 4000 ? 1 : 0;
             if (s.RamGb > 0 && s.RamGb < 12 && t > 1) t = 1;    // little memory holds a strong card back
             if (s.Cores > 0 && s.Cores <= 4 && t > 1) t--;    // so does an old 4-thread processor

@@ -1,6 +1,6 @@
-version=2.0.154
-notes=Apps: Auto: Gaming while you play now notices any game Windows has seen on your PC, like Warframe, not just 22 of them. Game settings: missing games show up with their right names, and a touchpad scrolls the list.
-Axiontune.cs=dbc2c8c60c7f11fd8b4d9bf62b0e16bed490298e49c986ed93122c91cb1d23b1
+version=2.0.155
+notes=Game settings and Streaming: a graphics card you took out of the PC no longer counts, and older Radeon and Intel Arc cards get settings that fit them. Your PC: the driver list shows only what is in the PC now.
+Axiontune.cs=aa0118b861089056142a0717ad5190bdced62822093578d1e4e7b4d91302a614
 Axiontune.ps1=0c97ce54f6a602b019881334c1c56a9da3e52dbb19baa1289c2ce341f3c835a1
 app.ico=f00ff487aa5d2db6f6968ef0fe5aa2252254ebd338e1a5ea5761aa746efac1dc
-Axiontune.cs.gz=2e6bd7b5f83055b794c6a5607dd3943895b443965a4a2255dbaeeac4fe16fa19
+Axiontune.cs.gz=d7f4cc2bbed542e91497df94f3f8b099f680a09728c9935379c36516fcf7dd17
