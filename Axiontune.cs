@@ -33199,9 +33199,9 @@ namespace MouseSettingsApp
     // replaced; the old files are kept as .bak so the launcher can fall back to them.
     public static class Updater
     {
-        public const string Version = "2.0.155";
+        public const string Version = "2.0.156";
         // Shown once after Axiontune updates to this version.
-        public const string WhatsNew = "Game settings and Streaming: a graphics card you took out of the PC no longer counts, and older Radeon and Intel Arc cards get settings that fit them. Your PC: the driver list shows only what is in the PC now.";
+        public const string WhatsNew = "Game settings: Axiontune can set Black Ops 6 and 7 now too, and turns off Modern Warfare 4's motion blur and depth of field as well. A game's Reflex On + Boost is never turned down to On any more.";
 #if STORE
         // The Microsoft Store updates this version: nothing here downloads or builds code.
         public class Result { public string NewVersion = null, Notes = null, Error = null; public bool Installed = false; }
@@ -35122,10 +35122,7 @@ namespace MouseSettingsApp
             add("Rocket League", Path.Combine(docs, @"My Games\Rocket League\TAGame\Config\TASystemSettings.ini"));
             add("Overwatch", Path.Combine(docs, @"Overwatch\Settings\Settings_v0.ini"));
             add("Rainbow Six Siege", newest(SafeDirs(Path.Combine(docs, @"My Games\Rainbow Six - Siege")).Select(d => Path.Combine(d, "GameSettings.ini"))));
-            // Call of Duty: the newest s.<n>.<n>.cod<nn>.txt (not the copies people make next to it)
-            var cod = new[] { Path.Combine(local, @"Activision\Call of Duty\players"), Path.Combine(docs, @"Call of Duty\players") }
-                .SelectMany(d => files(d, "s.*.cod*.txt")).Where(f => Regex.IsMatch(Path.GetFileName(f), @"^s\.\d+\.\d+\.cod\d+\.txt$", RegexOptions.IgnoreCase));
-            add("Call of Duty", newest(cod));
+            add("Call of Duty", newest(CodFiles()));   // the one played last
             // Minecraft: Bedrock (new and old places) and Java
             var mc = SafeDirs(Path.Combine(roam, @"Minecraft Bedrock\Users")).Select(u => Path.Combine(u, @"games\com.mojang\minecraftpe\options.txt"))
                 .Concat(new[] { Path.Combine(local, @"Packages\Microsoft.MinecraftUWP_8wekyb3d8bbwe\LocalState\games\com.mojang\minecraftpe\options.txt"), Path.Combine(roam, @".minecraft\options.txt") });
@@ -35176,6 +35173,47 @@ namespace MouseSettingsApp
             return v;
         }
 
+        // Call of Duty: each game of the series has a settings file of its own, s.<n>.<n>.cod<nn>.txt. Up to Black Ops 7 there are two, .txt0 and
+        // .txt1: the game saves to them in turn, so both are set. (Not the copies people make next to them.)
+        static readonly Regex CodFile = new Regex(@"^s\.\d+\.\d+\.(cod\d+)\.txt([01]?)$", RegexOptions.IgnoreCase);
+        static volatile List<string> codSeen;   // the last look: drawing the tile doesn't wait for a folder on a sleeping drive
+        static List<string> CodFiles()
+        {
+            var l = new List<string>();
+            foreach (var d in new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Activision", "Call of Duty", "players"),
+                                      Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Call of Duty", "players") })
+                try { if (Directory.Exists(d)) l.AddRange(Directory.GetFiles(d, "s.*.cod*.txt*").Where(f => CodFile.IsMatch(Path.GetFileName(f)))); } catch { }
+            return codSeen = l;
+        }
+        // The other file of such a pair (null: there is none).
+        static string Twin(string path)
+        {
+            string n = CodFile.Match(Path.GetFileName(path)).Groups[2].Value;
+            if (n.Length == 0) return null;
+            string other = path.Substring(0, path.Length - 1) + (n == "0" ? "1" : "0");
+            return File.Exists(other) ? other : null;
+        }
+        // All files that Put back is about: the Call of Duty games share one tile.
+        static IEnumerable<string> SetFiles(string path, bool look)
+        {
+            if (!CodFile.IsMatch(Path.GetFileName(path))) return new[] { path };
+            return ((look ? null : codSeen) ?? CodFiles()).Where(f => !SamePath(f, path)).Concat(new[] { path });
+        }
+        // What a game is noted as once it was set, so it isn't set by itself again: each Call of Duty is a game of its own here. Modern Warfare 4,
+        // the only one that could be set before 2.0.156, keeps the tile's name.
+        public static string AutoId(string game, string path)
+        {
+            string cod = CodFile.Match(Path.GetFileName(path)).Groups[1].Value.ToLowerInvariant();
+            return cod.Length == 0 || cod == "cod26" ? game : cod;
+        }
+        // One file that can't be changed doesn't keep the others from it, but it is still said (the game is open, for example).
+        static void EachFile(IEnumerable<string> paths, Action<string> change)
+        {
+            Exception stuck = null;
+            foreach (var f in paths) { try { change(f); } catch (Exception ex) { stuck = stuck ?? ex; } }
+            if (stuck != null) throw stuck;
+        }
+
         // Backs the file up once (the first time Axiontune changes it), then sets each value where the game has it.
         // Settings the game doesn't have are left out, so nothing new is added to a game's file (two games leave out whatever is at its
         // default: there a missing one is added). Returns how many changed.
@@ -35183,6 +35221,13 @@ namespace MouseSettingsApp
 
         // present: how many of the settings Axiontune sets are in the file at all (a game's first file can be nearly empty).
         public static int ApplyUnreal(string path, Setup s, out int present)
+        {
+            int changed = 0, most = 0;
+            EachFile(new[] { Twin(path), path }.Where(f => f != null), f => { int p; changed = Math.Max(changed, ApplyFile(f, s, out p)); most = Math.Max(most, p); });
+            present = most;
+            return changed;
+        }
+        static int ApplyFile(string path, Setup s, out int present)
         {
             int kind, found = 0;
             var rules = RulesFor(path, s, out kind);
@@ -35276,6 +35321,8 @@ namespace MouseSettingsApp
         {
             var attr = File.GetAttributes(path);
             bool locked = (attr & FileAttributes.ReadOnly) != 0;
+            var saved = File.GetLastWriteTimeUtc(path);
+            bool older = CodFile.IsMatch(Path.GetFileName(path)) && CodFiles().Any(f => File.GetLastWriteTimeUtc(f) > saved);
             string tmp = path + ".tmp";
             if (locked) File.SetAttributes(path, attr & ~FileAttributes.ReadOnly);
             try
@@ -35285,6 +35332,7 @@ namespace MouseSettingsApp
                 // check it really stuck: read the file back and compare with what was written
                 string back; using (var r2 = new StreamReader(path, enc, true)) back = r2.ReadToEnd();
                 if (back != text) throw new IOException("the file didn't keep the change (is the game still open?)");
+                if (older) { try { File.SetLastWriteTimeUtc(path, saved); } catch { } }   // Call of Duty: the file the game saved last stays the newest one
             }
             finally
             {
@@ -35392,15 +35440,17 @@ namespace MouseSettingsApp
 
         // A value can list choices ("Off|Low"). When the line says which values it takes (Call of Duty's "// one of [..]"),
         // the first choice it takes is used, spelled its way; otherwise a value only replaces one of the same kind
-        // (a number for a number, true/false for true/false), so nothing a game can't read is written.
+        // (a number for a number, true/false for true/false), so nothing a game can't read is written. "1+" is 1 or higher.
         static string PickValue(string want, string old, string tail)
         {
+            if (want == "1+") { int n0; return int.TryParse(old, out n0) ? (n0 >= 1 ? old : "1") : null; }
             var choices = want.Split('|');
             int ci = tail.IndexOf("//");
             if (ci >= 0)
             {
                 var opts = Regex.Matches(tail.Substring(ci), @"[A-Za-z0-9_.+-]+").Cast<Match>().Select(x => x.Value).ToList();
-                foreach (var c in choices) { var hit = opts.FirstOrDefault(o => string.Equals(o, c, StringComparison.OrdinalIgnoreCase)); if (hit != null) return hit; }
+                // "Enabled + boost" is more of "Enabled": it stays
+                foreach (var c in choices) { var hit = opts.FirstOrDefault(o => string.Equals(o, c, StringComparison.OrdinalIgnoreCase)); if (hit != null) return old.StartsWith(hit + " +", StringComparison.OrdinalIgnoreCase) ? old : hit; }
                 double d;
                 if (double.TryParse(old, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d))
                     foreach (var c in choices) if (double.TryParse(c, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out d)) return c;
@@ -35440,7 +35490,7 @@ namespace MouseSettingsApp
             {
                 kind = 1;
                 add("setting.mat_vsync", "0"); add("setting.mat_vsync_mode", "0"); add("setting.fullscreen", "1");
-                add("setting.r_low_latency", "1");
+                add("setting.r_low_latency", "1+");
                 add("setting.videocfg_shadow_quality", s.Tier >= 2 ? "2" : "1");
                 add("setting.videocfg_texture_detail", big ? "1" : "0");
                 add("setting.videocfg_particle_detail", "0"); add("setting.videocfg_ao_detail", "0"); add("setting.videocfg_fsr_detail", "0");
@@ -35457,21 +35507,21 @@ namespace MouseSettingsApp
             else if (f == "settings_v0.ini")
             {
                 kind = 2;   // Overwatch
-                add("ReflexMode", "1"); add("VerticalSyncEnabled", "0"); add("TripleBufferingEnabled", "0");
+                add("ReflexMode", "1+"); add("VerticalSyncEnabled", "0"); add("TripleBufferingEnabled", "0");
             }
             else if (f == "gamesettings.ini")
             {
                 kind = 2;   // Rainbow Six Siege
-                add("VSync", "0"); if (nv) add("NVReflex", "1");
+                add("VSync", "0"); if (nv) add("NVReflex", "1+");
                 add("LensEffects", "0"); add("ZoomInDepthOfField", "0"); add("MotionBlur", "0"); add("AmbientOcclusion", "0");
                 add("WindowMode", "0");
             }
-            else if (f.EndsWith(".txt") && Regex.IsMatch(f, @"^s\.\d+\.\d+\.cod\d+\.txt$"))
+            else if (CodFile.IsMatch(f))
             {
                 kind = 4;   // Call of Duty
                 add("VSync", "Disabled|Off|false"); if (nv) add("NvidiaReflex", "Enabled|On|true");
-                add("DepthOfFieldQuality", "Off|Low"); add("DepthOfField", "Off|false");
-                add("WorldMotionBlur", "Off|false"); add("WeaponMotionBlur", "Off|false"); add("FilmGrain", "0");
+                add("DepthOfFieldQuality", "Off|Low"); add("DepthOfField", "Off|false"); add("DofEnable", "Off|false");
+                add("MotionBlur", "Off|false"); add("WorldMotionBlur", "Off|false"); add("WeaponMotionBlur", "Off|false"); add("EnableVelocityBasedBlur", "false"); add("FilmGrain", "0");
                 add("DisplayMode", "Fullscreen|Fullscreen Exclusive");
             }
             else if (f == "skyrimprefs.ini" || f == "fallout4prefs.ini")
@@ -35534,7 +35584,7 @@ namespace MouseSettingsApp
             return v;
         }
 
-        public static bool HasBackup(string path) { return File.Exists(path + ".axiontune-backup"); }
+        public static bool HasBackup(string path) { return SetFiles(path, false).Any(f => File.Exists(f + ".axiontune-backup")); }
 
         // ---- new games, set by themselves: after Optimize all games was used once, a game whose settings file shows up later
         // gets the settings for this PC, with a backup, the same way. Never while a game is open or an app is full screen.
@@ -35558,12 +35608,13 @@ namespace MouseSettingsApp
                 bool dirty = false;
                 foreach (var kv in cfg)
                 {
-                    if (done.Contains(kv.Key)) continue;
+                    string id = AutoId(kv.Key, kv.Value);
+                    if (done.Contains(id)) continue;
                     try
                     {
                         int present, c = ApplyUnreal(kv.Value, s, out present);
                         if (present == 0) continue;   // its file has none of the settings yet: look again later
-                        done.Add(kv.Key); dirty = true;
+                        done.Add(id); dirty = true;
                         if (c > 0) set.Add(kv.Key);
                     }
                     catch { }   // locked or open: it is tried again next time
@@ -35589,7 +35640,8 @@ namespace MouseSettingsApp
         }
         // Puts back what Axiontune changed in a game's file, setting by setting: not the whole old file, so keys, sound, sensitivity and
         // whatever else was changed since then stays as it is. Returns how many settings.
-        public static int RestoreUnreal(string path, Setup s)
+        public static int RestoreUnreal(string path, Setup s) { int n = 0; EachFile(SetFiles(path, true), f => n += RestoreFile(f, s)); return n; }
+        static int RestoreFile(string path, Setup s)
         {
             string backup = path + ".axiontune-backup";
             int n = 0;
@@ -36366,7 +36418,7 @@ namespace MouseSettingsApp
                 // Your games: a tile for each, with what Axiontune can do for it
                 var gc = new CardPanel { Bounds = new Rectangle(0, 190, 662, 372), Title = "Your games" };
                 list = new GameList { Bounds = new Rectangle(12, 38, 638, 214) };
-                list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : waiting.Contains(g) ? 0 : 4) : GameAdvisor.HasBackup(path) || handled.Contains(g) ? 2 : 1; };
+                list.StateOf = g => { string path; return !configs.TryGetValue(g, out path) ? (GameAdvisor.MenuOnly.IsMatch(g) ? 3 : waiting.Contains(g) ? 0 : 4) : GameAdvisor.HasBackup(path) || handled.Contains(GameAdvisor.AutoId(g, path)) ? 2 : 1; };
                 list.Picked += i => { if (i + 1 < pick.Items.Count) pick.SelectedIndex = i + 1; };
                 pick = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Enabled = false };   // keeps the picked game; not shown
                 text = new TextBox { Location = new Point(12, 260), Size = new Size(638, 114), Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Font = Ui.Small, BackColor = Ui.Page, ForeColor = Ui.Text };
@@ -36674,7 +36726,7 @@ namespace MouseSettingsApp
             {
                 // these are handled now: new games are set by themselves from here on
                 var set = Store.GameAutoDone;
-                foreach (var g in can) if (!failed.Contains(g) && !empty.Contains(g)) set.Add(g);
+                foreach (var g in can) if (!failed.Contains(g) && !empty.Contains(g)) set.Add(GameAdvisor.AutoId(g, configs[g]));
                 Store.GameAutoDone = set;
                 Store.GameAuto = true;
             }
@@ -36737,7 +36789,7 @@ namespace MouseSettingsApp
             try
             {
                 GameAdvisor.RestoreUnreal(path, s); note.Text = g + "'s settings are back the way they were.";
-                var set = Store.GameAutoDone; set.Add(g); Store.GameAutoDone = set;   // a game you put back isn't set again by itself
+                var set = Store.GameAutoDone; set.Add(GameAdvisor.AutoId(g, path)); Store.GameAutoDone = set;   // a game you put back isn't set again by itself
             }
             catch (Exception ex) { note.Text = "Couldn't put it back: " + ex.Message; }
             undo.Enabled = false;
